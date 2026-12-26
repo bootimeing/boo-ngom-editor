@@ -32,7 +32,7 @@ interface Script { filePath: string; lines: string[] }
  */
 export function analyzeDropRatesWithExternal(
   text: string, engine: EngineId, sourceFile: string,
-  options: Partial<DropExternalLimits> = {}
+  options: Partial<DropExternalLimits> & { onReadSource?: (file: string, text: string) => void } = {}
 ): DropAnalysis {
   if (!['GOM', 'GEE', '996PC'].includes(engine)) throw new Error('未知引擎，不能推测爆率规则');
   const limits = { ...DEFAULT_LIMITS };
@@ -49,6 +49,7 @@ export function analyzeDropRatesWithExternal(
     throw new Error('爆率分析超过 100 万字符或 2 万行上限');
   }
   const rootFile = path.resolve(sourceFile);
+  options.onReadSource?.(rootFile, text);
   const fileCache = new Map<string, Script>();
   let bytesRead = 0, calls = 0, expandedCalls = 0;
   let envirReal = '', diaryRoot = '', diaryReal = '';
@@ -107,6 +108,7 @@ export function analyzeDropRatesWithExternal(
     if (decoded.text.includes('\ufffd') || !encodeTextFile(decoded.text, decoded.encoding).equals(raw)) {
       throw new Error('外部文本编码无法无损确认');
     }
+    options.onReadSource?.(real, decoded.text);
     const script = { filePath: real, lines: decoded.text.split(/\r\n|\n|\r/) };
     fileCache.set(keyOf(real), script);
     return script;

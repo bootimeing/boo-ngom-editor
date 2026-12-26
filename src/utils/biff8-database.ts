@@ -191,7 +191,7 @@ export class Biff8DatabaseSession {
     };
   }
 
-  createRow(tableId: string, values: Record<string, unknown>): DatabaseMutationResult {
+  createRow(tableId: string, values: Record<string, unknown>, autoBackup = true): DatabaseMutationResult {
     const source = this.getSource(tableId);
     const active = this.getActive(source);
     const rowIndex = source.lastDataRow + 1;
@@ -208,10 +208,10 @@ export class Biff8DatabaseSession {
         findStyleTemplate(active.worksheet, rowIndex - 1, columnIndex)
       );
     }
+    expandWorksheetRange(active.worksheet, rowIndex);
+    const backupPath = this.persistMutation(source, active, autoBackup);
     source.lastDataRow = rowIndex;
     source.rowCount++;
-    expandWorksheetRange(active.worksheet, rowIndex);
-    const backupPath = this.persistMutation(source, active);
     this.refreshCatalog(source, 1);
     return {
       operation: 'create',
@@ -225,7 +225,8 @@ export class Biff8DatabaseSession {
   updateRow(
     tableId: string,
     rowId: unknown,
-    values: Record<string, unknown>
+    values: Record<string, unknown>,
+    autoBackup = true
   ): DatabaseMutationResult {
     const source = this.getSource(tableId);
     const active = this.getActive(source);
@@ -241,7 +242,7 @@ export class Biff8DatabaseSession {
         value
       );
     }
-    const backupPath = this.persistMutation(source, active);
+    const backupPath = this.persistMutation(source, active, autoBackup);
     return {
       operation: 'update',
       tableId,
@@ -251,7 +252,7 @@ export class Biff8DatabaseSession {
     };
   }
 
-  updateRows(tableId: string, updates: DatabaseRowUpdate[]): DatabaseMutationResult {
+  updateRows(tableId: string, updates: DatabaseRowUpdate[], autoBackup = true): DatabaseMutationResult {
     const source = this.getSource(tableId);
     const active = this.getActive(source);
     const normalized = normalizeRowUpdates(source, updates);
@@ -266,7 +267,7 @@ export class Biff8DatabaseSession {
         );
       }
     }
-    const backupPath = this.persistMutation(source, active);
+    const backupPath = this.persistMutation(source, active, autoBackup);
     return {
       operation: 'update',
       tableId,
@@ -276,7 +277,7 @@ export class Biff8DatabaseSession {
     };
   }
 
-  deleteRow(tableId: string, rowId: unknown): DatabaseMutationResult {
+  deleteRow(tableId: string, rowId: unknown, autoBackup = true): DatabaseMutationResult {
     const source = this.getSource(tableId);
     const active = this.getActive(source);
     const rowIndex = normalizeWorksheetRowId(source, rowId);
@@ -297,11 +298,12 @@ export class Biff8DatabaseSession {
     if (Array.isArray(active.worksheet['!rows'])) {
       active.worksheet['!rows']!.splice(rowIndex, 1);
     }
-    source.lastDataRow--;
-    source.rowCount = Math.max(0, source.rowCount - 1);
-    range.e.r = Math.max(PROTOCOL_ROW_COUNT - 1, source.lastDataRow);
+    const lastDataRow = source.lastDataRow - 1;
+    range.e.r = Math.max(PROTOCOL_ROW_COUNT - 1, lastDataRow);
     active.worksheet['!ref'] = XLSX.utils.encode_range(range);
-    const backupPath = this.persistMutation(source, active);
+    const backupPath = this.persistMutation(source, active, autoBackup);
+    source.lastDataRow = lastDataRow;
+    source.rowCount = Math.max(0, source.rowCount - 1);
     this.refreshCatalog(source, -1);
     return {
       operation: 'delete',
@@ -367,7 +369,7 @@ export class Biff8DatabaseSession {
     return this.active;
   }
 
-  private persistMutation(source: Biff8TableSource, active: ActiveWorkbook): string {
+  private persistMutation(source: Biff8TableSource, active: ActiveWorkbook, autoBackup: boolean): string {
     const current = fs.readFileSync(source.filePath);
     if (sha256(current) !== active.sourceSha256) {
       this.releaseActive();
@@ -380,10 +382,11 @@ export class Biff8DatabaseSession {
 
     const expectedRange = worksheetRange(active.worksheet);
     const expectedDigest = worksheetDataDigest(active.worksheet, expectedRange);
-    const backupPath = createBackup(source.filePath);
+    const backupPath = autoBackup ? createBackup(source.filePath) : '';
+    const target = backupPath ? source.filePath : fs.realpathSync(source.filePath);
     const temporaryPath = path.join(
-      path.dirname(source.filePath),
-      `.${path.basename(source.filePath)}.boo-write-${process.pid}-${Date.now()}.xls`
+      path.dirname(target),
+      `.${path.basename(target)}.boo-write-${process.pid}-${crypto.randomBytes(8).toString('hex')}.xls`
     );
     try {
       const output = XLSX.write(sanitizeBiff8WorkbookForWrite(active.workbook), {
@@ -392,16 +395,22 @@ export class Biff8DatabaseSession {
         bookSST: true,
         cellStyles: true,
       }) as Buffer;
-      fs.writeFileSync(temporaryPath, output);
+      fs.writeFileSync(temporaryPath, output, { flag: 'wx', mode: fs.statSync(target).mode & 0o777 });
       verifyWrittenWorkbook(temporaryPath, source, expectedRange, expectedDigest);
-      fs.copyFileSync(temporaryPath, source.filePath);
-      verifyWrittenWorkbook(source.filePath, source, expectedRange, expectedDigest);
+      if (backupPath) {
+        fs.copyFileSync(temporaryPath, target);
+        verifyWrittenWorkbook(target, source, expectedRange, expectedDigest);
+      } else {
+        // Publish the verified candidate by atomic rename so a failed write leaves the original intact.
+        fs.renameSync(temporaryPath, target);
+      }
     } catch (error) {
-      try { fs.copyFileSync(backupPath, source.filePath); } catch { /* preserve the original failure */ }
+      if (backupPath) {
+        try { fs.copyFileSync(backupPath, target); } catch { /* preserve the original failure */ }
+      }
       this.releaseActive();
-      throw new Error(
-        `996PC 数据库写入失败，已尝试恢复备份: ${error instanceof Error ? error.message : String(error)}`
-      );
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(backupPath ? `996PC 数据库写入失败，已尝试恢复备份: ${reason}` : `996PC 数据库写入失败: ${reason}`);
     } finally {
       try { if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath); } catch { /* best effort */ }
     }

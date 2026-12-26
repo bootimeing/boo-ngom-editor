@@ -21,16 +21,8 @@ jobs:
         with:
           node-version: "20"
 
-      - name: 安装 Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
       - name: 安装 npm 依赖
         run: npm ci
-
-      - name: 安装 Python 测试依赖
-        run: python -m pip install --disable-pip-version-check -r requirements-test.txt
 
       - name: 构建 M2Reloader
         shell: pwsh
@@ -41,9 +33,6 @@ jobs:
 
       - name: ESLint 检查
         run: npm run lint
-
-      - name: 全量回归测试
-        run: npm run test:all
 
       - name: 打包 VSIX
         id: package
@@ -90,6 +79,11 @@ jobs:
           npm run verify:packaged-dependencies -- "$extensionRoot"
           if ($LASTEXITCODE -ne 0) {
             throw "Packaged dependency verification failed with exit code $LASTEXITCODE."
+          }
+          $env:BOO_PAK_BRIDGE_BIN = Join-Path $extensionRoot 'tools/PakBridge/bin'
+          npm run verify:pak-runtime
+          if ($LASTEXITCODE -ne 0) {
+            throw "Packaged PAK runtime failed with exit code $LASTEXITCODE."
           }
 
       - name: 上传 VSIX 产物

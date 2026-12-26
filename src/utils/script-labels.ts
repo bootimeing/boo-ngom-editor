@@ -6,6 +6,7 @@ export type ScriptLabelReferenceKind = 'ui' | 'goto';
 export interface ScriptLabelReference {
   kind: ScriptLabelReferenceKind;
   command?: string;
+  qFunction?: 'required' | 'fallback';
   name: string;
   rawName: string;
   markerStart: number;
@@ -30,6 +31,7 @@ export interface ScriptLabelResolutionOptions {
   additionalDefinedLabelKeys?: ReadonlySet<string>;
   skipSectionedDataDocuments?: boolean;
   isAdditionalDefinedLabel?: (normalizedName: string) => boolean;
+  isQFunctionLabelDefined?: (normalizedName: string) => boolean;
 }
 
 export type ScriptCommandCallbackKind = 'timer' | 'button' | 'addDlg';
@@ -98,17 +100,18 @@ const SCRIPT_COMMAND_CALLBACK_RULES: readonly ScriptCommandCallbackRule[] = [
   },
 ];
 
-// Fixed second-argument local targets, verified against each engine's help.
+// Fixed-position script callbacks, verified against each engine's help.
 // 996PC documents DelayCall, but its DelayGoto entry has no verified signature.
-const LOCAL_CALLBACK_COMMANDS: readonly {
+const LABEL_CALLBACK_COMMANDS: readonly {
   name: string;
   argument: number;
   engines: readonly EngineId[];
+  qFunction?: ScriptLabelReference['qFunction'];
 }[] = [
   { name: 'DELAYGOTO', argument: 1, engines: ['GOM', 'GEE'] },
   { name: 'DELAYCALL', argument: 1, engines: ['GOM', 'GEE', '996PC'] },
-  { name: 'SENDCENTERMSG', argument: 5, engines: ['GOM', 'GEE'] },
-  { name: 'SENDDELAYMSG', argument: 4, engines: ['GOM', 'GEE'] },
+  { name: 'SENDCENTERMSG', argument: 5, engines: ['GOM', 'GEE', '996PC'], qFunction: 'required' },
+  { name: 'SENDDELAYMSG', argument: 4, engines: ['GOM', 'GEE', '996PC'], qFunction: 'fallback' },
   { name: 'HTTPPOST', argument: 3, engines: ['GEE'] },
   { name: 'HTTPGET', argument: 1, engines: ['GEE'] },
   { name: 'PLAYDICE', argument: 1, engines: ['GOM'] },
@@ -381,7 +384,7 @@ export function findScriptLabelReferences(
     const directive = /^\s*#([A-Za-z]+)/.exec(lineText)?.[1].toUpperCase();
     if (!directive || directive === 'ACT' || directive === 'ELSEACT') {
       for (const invocation of findScriptCommandInvocations(lineText, typedName => (
-        LOCAL_CALLBACK_COMMANDS.find(rule => rule.name === typedName.toUpperCase()
+        LABEL_CALLBACK_COMMANDS.find(rule => rule.name === typedName.toUpperCase()
           && rule.engines.includes(engine))
       ))) {
         if (invocation.form !== 'line') continue;
@@ -390,6 +393,7 @@ export function findScriptLabelReferences(
         const label = normalizeStaticDirectCallbackLabel(argument.text);
         if (!label) continue;
         references.push({ kind: 'goto', command: invocation.command.name,
+          ...(invocation.command.qFunction && { qFunction: invocation.command.qFunction }),
           name: label, rawName: label, markerStart: argument.start,
           nameStart: argument.start + 1, end: argument.end });
       }
@@ -438,13 +442,14 @@ export function findUndefinedScriptLabelReferences(
     allowCommandLabels = commandLabelsAllowedInBlock(lines[line], allowCommandLabels);
     for (const reference of findScriptLabelReferences(lines[line], options.engine, allowCommandLabels)) {
       const key = normalizeScriptLabelKey(reference.name);
-      if (key === 'EXIT' || key === 'MAIN') continue;
+      if (reference.qFunction !== 'required' && (key === 'EXIT' || key === 'MAIN')) continue;
       if (reference.name.includes('<') || /^\d+$/.test(reference.name)) continue;
-      if (
+      if (reference.qFunction !== 'required' && (
         definedLabelKeys.has(key)
         || options.additionalDefinedLabelKeys?.has(key)
         || (options.isAdditionalDefinedLabel && options.isAdditionalDefinedLabel(key))
-      ) continue;
+      )) continue;
+      if (reference.qFunction && options.isQFunctionLabelDefined?.(key)) continue;
       if (isEngineNativeScriptLabelReference(reference)) continue;
       unresolved.push({ ...reference, line });
     }
@@ -490,6 +495,17 @@ function normalizeStaticCallbackId(
   const minimum = kind === 'timer' ? 0 : 1;
   if (numeric < minimum || numeric > maximum) return undefined;
   return String(numeric);
+}
+
+export function describeNumberedScriptCallback(prefix: string, id: string, engine: EngineId): string {
+  for (const rule of SCRIPT_COMMAND_CALLBACK_RULES) {
+    // Millisecond timers have individual, engine-specific help entries.
+    if (rule.valueKind !== 'numeric' || rule.command === 'SETONTIMERMS') continue;
+    if (rule.labelPrefix.toUpperCase() !== prefix || (rule.engine && rule.engine !== engine)) continue;
+    if (normalizeStaticCallbackId(id, rule.kind, engine) !== id) continue;
+    return rule.kind === 'timer' ? `个人定时器 ${id} 到时触发` : `点击自定义按钮 ${id} 时触发`;
+  }
+  return '';
 }
 
 function isCharacterInSpan(character: number, span: ScriptTextSpan): boolean {

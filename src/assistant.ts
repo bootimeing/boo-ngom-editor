@@ -9,7 +9,6 @@ import { registerMonGenDropFileCommand } from './commands/mongen-drop-files';
 import { findInvalidDynamicReferences } from './utils/dynamic-reference';
 import {
   postToSidebar,
-  resolveCachedPatchPakImage,
   resolveCachedPatchPakImageAsset,
   resolvePakImage,
   resolvePakImageAsset,
@@ -43,7 +42,7 @@ import {
   normalizeScriptLabelKey,
   ScriptCommandCallbackReference,
 } from './utils/script-labels';
-import { findHostScriptLabelKeys } from './utils/script-call-context';
+import { createQFunctionLabelLookup, findHostScriptLabelKeys } from './utils/script-call-context';
 import {
   normalizeScriptVariableName,
 } from './utils/variable-statistics';
@@ -148,10 +147,13 @@ import { clientResourceLayoutFromState } from './utils/client-resources';
 import { uiEditorArchiveExtensions } from './utils/ui-archive';
 import { findItemLooksValue, resolveItemImageReference } from './utils/item-image';
 import { resolveItemDescriptionMedia } from './utils/item-desc-preview';
+import { loadItemDatabaseDescriptions } from './utils/database-detail-actions';
 import {
   buildMonsterIconPreviews,
   classifyDatabaseDetail,
+  DatabaseDetailKind,
   describeMonsterBodyAppearance,
+  resolveMonsterBodyPreview,
   loadMonsterDatabaseDetail,
 } from './utils/database-detail';
 import { secureWebviewHtml } from './utils/webview-security';
@@ -424,9 +426,9 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     return result;
   }
 
-  function resolveIndexedCommandToken(typedName: string): IndexedCommand | undefined {
+  function resolveIndexedCommandToken(typedName: string, index = languageIndex): IndexedCommand | undefined {
     for (const key of commandLookupKeys(typedName)) {
-      const command = languageIndex.commandByName.get(key);
+      const command = index.commandByName.get(key);
       if (command) return command;
     }
     return undefined;
@@ -493,20 +495,32 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     candidateUsageGeneration++;
   }
 
-  function variableScanOptions(withDrafts = false): VariableListOptions {
-    const drafts = withDrafts ? new Map(vscode.workspace.textDocuments
+  function variableScanOptions(withDrafts = false, target?: {
+    engine: EngineId; drafts: ReadonlyMap<string,string>; allowFile: (file: string) => boolean;
+  }): VariableListOptions {
+    // The sidebar retains its options across engine switches. Only an explicit server scan pins the index.
+    const targetIndex = target && (target.engine === languageIndex.engine ? languageIndex :
+      buildLanguageIndex(commandsData, variablesData, engineFunctionCatalog, target.engine, engineConstantCatalog, customLanguageData));
+    const drafts = target?.drafts ?? (withDrafts ? new Map(vscode.workspace.textDocuments
       .filter(doc => doc.isDirty && doc.uri.scheme === 'file' && /\.(txt|ini|csv)$/i.test(doc.uri.fsPath))
-      .map(doc => [variableListPathKey(doc.uri.fsPath), doc.getText()])) : undefined;
+      .map(doc => [variableListPathKey(doc.uri.fsPath), doc.getText()])) : undefined);
     return {
-      engine: () => normalizeEngineId(vscode.workspace.getConfiguration('boo').get<string>('engine', 'GOM')),
-      standaloneScripts: true,
-      systemField: (name, subscript) => isCatalogSystemField(languageIndex, name, subscript),
+      engine: () => target?.engine ?? normalizeEngineId(vscode.workspace.getConfiguration('boo').get<string>('engine', 'GOM')),
+      standaloneScripts: !target,
+      systemField: (name, subscript) => isCatalogSystemField(targetIndex ?? languageIndex, name, subscript),
       nestedOptions: file => ({
-        resolveConfigValues: request => resolveNestedConfigValues(file, request, drafts),
-        resolveTableData: request => resolveNestedTableData(file, request, drafts),
-        resolveListData: request => resolveNestedListData(file, request, drafts),
+        resolveConfigValues: request => resolveNestedConfigValues(file, request, drafts, target?.allowFile),
+        resolveTableData: request => resolveNestedTableData(file, request, drafts, target?.allowFile),
+        resolveListData: request => resolveNestedListData(file, request, drafts, target?.allowFile),
       }),
-      mapRanges: (text, file) => findMapCodeRangesInText(text, file, configuredMapCodesForFile(file, drafts), resolveIndexedCommandToken),
+      mapRanges: (text, file) => {
+        if (target) {
+          const mapFile = mapInfoPathForFile(file,drafts);
+          if (!mapFile || !target.allowFile(mapFile)) return [];
+        }
+        return findMapCodeRangesInText(text, file, configuredMapCodesForFile(file, drafts),
+          name => resolveIndexedCommandToken(name, targetIndex ?? languageIndex));
+      },
     };
   }
 
@@ -659,6 +673,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeWorkspaceFolders(() => void autoDetectEngine())
   );
 
+  let symbolProvider: vscode.Disposable | undefined;
   function rebuildLanguageIndex(reloadCatalog = false) {
     const engine = normalizeEngineId(vscode.workspace.getConfiguration('boo').get<string>('engine', 'GOM'));
     if (reloadCatalog) {
@@ -675,6 +690,11 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     );
     hoverMarkupIndex = buildSayMarkupIndex(activeSayMarkupEntries(engine));
     isCurrentEngineDefaultScriptLabel = buildDefaultScriptLabelMatcher(languageIndex);
+    // VS Code caches outlines by document version and registered provider identity.
+    if (symbolProvider) {
+      symbolProvider.dispose();
+      symbolProvider = registerSymbolProvider(() => languageIndex);
+    }
     vscode.commands.executeCommand('setContext', 'boo.currentEngine', engine);
     log(`语言索引: ${engine} ${languageIndex.commands.length} 条命令, ${languageIndex.variables.length} 个变量, ${languageIndex.triggers.length} 个触发器`);
   }
@@ -1429,9 +1449,19 @@ export function activateAssistant(context: vscode.ExtensionContext) {
         }
         for (const reference of scriptLabelReferences) {
           if (charPos >= reference.markerStart && charPos < reference.end) {
-            const target = findScriptLabelPosition(document.getText(), reference.name);
+            const target = reference.qFunction === 'required'
+              ? undefined : findScriptLabelPosition(document.getText(), reference.name);
             if (target) {
               return new vscode.Location(document.uri, new vscode.Position(target.line, target.character));
+            }
+            if (reference.qFunction) {
+              const envir = findEnvirRootForPath(document.fileName);
+              if (!envir || cancellationToken?.isCancellationRequested) return null;
+              const lookup = qFunctionMessageLabelLookup(envir, document);
+              const matches = lookup(normalizeScriptLabelKey(reference.name)).map(({file, definition}) => (
+                new vscode.Location(vscode.Uri.file(file), new vscode.Position(definition.line, definition.start))
+              ));
+              return matches.length === 1 ? matches[0] : matches.length ? matches : null;
             }
           }
         }
@@ -1661,7 +1691,8 @@ export function activateAssistant(context: vscode.ExtensionContext) {
   );
 
   // ---- 文档符号 (Outline) ----
-  registerSymbolProvider(context);
+  symbolProvider = registerSymbolProvider(() => languageIndex);
+  context.subscriptions.push({ dispose: () => symbolProvider?.dispose() });
 
   // ---- 代码折叠 ----
   registerFoldingProvider(context);
@@ -1876,7 +1907,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
   context.subscriptions.push(diagnosticCollection);
 
   // 诊断逻辑：输入行数组，输出诊断列表 (不依赖 TextDocument)
-  function computeDiagnostics(lines: string[], docUri?: vscode.Uri): vscode.Diagnostic[] {
+  function computeDiagnostics(lines: string[], docUri?: vscode.Uri, qFunctionSources?: Set<string>): vscode.Diagnostic[] {
     const diagnostics: vscode.Diagnostic[] = [];
     const isComment = isScriptCommentLine;
     const engineLanguageVerified = getEngineDefinition(
@@ -1905,20 +1936,28 @@ export function activateAssistant(context: vscode.ExtensionContext) {
       : new Set<string>();
     const labelEngine = docUri ? normalizeEngineId(vscode.workspace.getConfiguration('boo', docUri)
       .get<string>('engine', languageIndex.engine)) : languageIndex.engine;
+    const envir = docUri?.scheme === 'file' ? findEnvirRootForPath(docUri.fsPath) : undefined;
+    let qFunctionLabels: ReturnType<typeof qFunctionMessageLabelLookup> | undefined;
     for (const reference of findUndefinedScriptLabelReferences(lines, definedLabels, {
       engine: labelEngine,
       additionalDefinedLabelKeys: hostLabelKeys,
       skipSectionedDataDocuments: true,
       isAdditionalDefinedLabel: isCurrentEngineDefaultScriptLabel,
+      isQFunctionLabelDefined: key => {
+        if (!envir) return false;
+        qFunctionLabels ??= qFunctionMessageLabelLookup(envir, undefined, qFunctionSources);
+        return qFunctionLabels(key).length > 0;
+      },
     })) {
       const range = new vscode.Range(reference.line, reference.markerStart, reference.line, reference.end);
-      diagnostics.push(new vscode.Diagnostic(range,
-        `引用了未定义的标签 @${reference.name}`, vscode.DiagnosticSeverity.Warning));
+      const message = reference.qFunction === 'required'
+        ? `QFunction-0.txt 及其表头 #CALL 文件中未定义标签 @${reference.name}`
+        : `引用了未定义的标签 @${reference.name}`;
+      diagnostics.push(new vscode.Diagnostic(range, message, vscode.DiagnosticSeverity.Warning));
     }
-    if (docUri?.scheme === 'file') {
-      const envir = findEnvirRootForPath(docUri.fsPath);
+    if (envir && docUri) {
       const available = new Map<string, Set<string> | undefined>();
-      if (envir) for (const ref of documentFixedCallbacks(lines, path.basename(docUri.fsPath), labelEngine)) {
+      for (const ref of documentFixedCallbacks(lines, path.basename(docUri.fsPath), labelEngine)) {
         if (!ref.strict) continue;
         if (!available.has(ref.target)) {
           let known: Set<string> | undefined;
@@ -2120,6 +2159,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
   }
 
   const diagnosticTimeouts = new Map<string, NodeJS.Timeout>();
+  const diagnosticQFunctionSources = new Map<string, Set<string>>();
   const MAX_DIAG_LINES = 10000;
   let workspaceAuditVersion = 0;
 
@@ -2130,12 +2170,13 @@ export function activateAssistant(context: vscode.ExtensionContext) {
 
   function diagnosticsForLines(
     allLines: string[],
-    uri: vscode.Uri
+    uri: vscode.Uri,
+    qFunctionSources?: Set<string>,
   ): vscode.Diagnostic[] {
     const linesToCheck = allLines.length > MAX_DIAG_LINES
       ? allLines.slice(0, MAX_DIAG_LINES)
       : allLines;
-    const diagnostics = computeDiagnostics(linesToCheck, uri);
+    const diagnostics = computeDiagnostics(linesToCheck, uri, qFunctionSources);
     if (allLines.length > MAX_DIAG_LINES) {
       diagnostics.push(new vscode.Diagnostic(
         new vscode.Range(MAX_DIAG_LINES, 0, MAX_DIAG_LINES, 0),
@@ -2147,6 +2188,8 @@ export function activateAssistant(context: vscode.ExtensionContext) {
   }
 
   function diagnoseDocumentNow(document: vscode.TextDocument): void {
+    const key = document.uri.toString();
+    diagnosticQFunctionSources.delete(key);
     if (!vscode.workspace.getConfiguration('boo').get('enableDiagnostics', true)) {
       diagnosticCollection.delete(document.uri);
       return;
@@ -2156,7 +2199,21 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     for (let index = 0; index < document.lineCount; index++) {
       allLines.push(document.lineAt(index).text);
     }
-    diagnosticCollection.set(document.uri, diagnosticsForLines(allLines, document.uri));
+    const dependencies = new Set<string>();
+    diagnosticCollection.set(document.uri, diagnosticsForLines(allLines, document.uri, dependencies));
+    if (dependencies.size) diagnosticQFunctionSources.set(key, dependencies);
+  }
+
+  function updateQFunctionDependentDiagnostics(uri: vscode.Uri): void {
+    if (!diagnosticQFunctionSources.size || uri.scheme !== 'file' || !/\.txt$/i.test(uri.fsPath)) return;
+    const key = scriptDefinitionPathKey(uri.fsPath);
+    const changed = uri.toString();
+    for (const document of vscode.workspace.textDocuments) {
+      const docKey = document.uri.toString();
+      if (docKey !== changed && diagnosticQFunctionSources.get(docKey)?.has(key)) {
+        updateDiagnostics(document);
+      }
+    }
   }
 
   function updateDiagnostics(document: vscode.TextDocument): void {
@@ -2312,9 +2369,10 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     sourceFile: string,
     request: NestedConfigValueRequest,
     drafts?: ReadonlyMap<string, string>,
+    allowFile?: (file: string) => boolean,
   ): NestedConfigValueResult | undefined {
     if (!request.path || /<\$/i.test(request.path)) return undefined;
-    const configPath = resolveNestedDataFile(sourceFile, request.path, drafts);
+    const configPath = resolveNestedDataFile(sourceFile, request.path, drafts, allowFile);
     if (!configPath) return undefined;
 
     let input: ReturnType<typeof statisticsFileInput>;
@@ -2351,9 +2409,10 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     sourceFile: string,
     request: NestedTableDataRequest,
     drafts?: ReadonlyMap<string, string>,
+    allowFile?: (file: string) => boolean,
   ): NestedTableDataResult | undefined {
     if (!request.path || /<\$/i.test(request.path)) return undefined;
-    const tablePath = resolveNestedDataFile(sourceFile, request.path, drafts);
+    const tablePath = resolveNestedDataFile(sourceFile, request.path, drafts, allowFile);
     if (!tablePath) return undefined;
 
     let input: ReturnType<typeof statisticsFileInput>;
@@ -2380,9 +2439,10 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     sourceFile: string,
     request: NestedListDataRequest,
     drafts?: ReadonlyMap<string, string>,
+    allowFile?: (file: string) => boolean,
   ): NestedListDataResult | undefined {
     if (!request.path || /<\$/i.test(request.path)) return undefined;
-    const listPath = resolveNestedDataFile(sourceFile, request.path, drafts);
+    const listPath = resolveNestedDataFile(sourceFile, request.path, drafts, allowFile);
     if (!listPath) return undefined;
 
     let input: ReturnType<typeof statisticsFileInput>;
@@ -2404,7 +2464,8 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     return result;
   }
 
-  function resolveNestedDataFile(sourceFile: string, rawPath: string, drafts?: ReadonlyMap<string, string>): string | undefined {
+  function resolveNestedDataFile(sourceFile: string, rawPath: string, drafts?: ReadonlyMap<string, string>,
+    allowFile?: (file: string) => boolean): string | undefined {
     const envirRoot = findAncestorDirectory(sourceFile, 'Envir');
     if (!envirRoot) return undefined;
     const relativePath = rawPath.replace(/^['"]|['"]$/g, '');
@@ -2416,6 +2477,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
       path.resolve(envirRoot, withoutParentPrefix),
     ];
     return candidates.find(candidate => {
+      if (allowFile && !allowFile(candidate)) return false;
       if (drafts?.has(variableListPathKey(candidate))) return true;
       try { return fs.statSync(candidate).isFile(); } catch { return false; }
     });
@@ -2583,6 +2645,7 @@ tr:hover{background:#2a2a2a}
         semanticRefreshEmitter.fire();
       }
       updateDiagnostics(event.document);
+      if (event.contentChanges?.length) updateQFunctionDependentDiagnostics(event.document.uri);
     })
   );
   context.subscriptions.push(
@@ -2598,12 +2661,15 @@ tr:hover{background:#2a2a2a}
         diagnosticTimeouts.delete(timeoutKey);
       }
       diagnoseDocumentNow(doc);
+      updateQFunctionDependentDiagnostics(doc.uri);
     })
   );
   context.subscriptions.push(
     vscode.workspace.onDidCloseTextDocument(doc => {
       invalidateCandidateUsage();
       const timeoutKey = doc.uri.toString();
+      diagnosticQFunctionSources.delete(timeoutKey);
+      updateQFunctionDependentDiagnostics(doc.uri);
       const existingTimeout = diagnosticTimeouts.get(timeoutKey);
       if (existingTimeout) {
         clearTimeout(existingTimeout);
@@ -2617,14 +2683,22 @@ tr:hover{background:#2a2a2a}
     })
   );
   context.subscriptions.push(
+    vscode.workspace.onDidCreateFiles(event => {
+      for (const file of event.files) updateQFunctionDependentDiagnostics(file);
+    }),
     vscode.workspace.onDidDeleteFiles(event => {
-      for (const file of event.files) diagnosticCollection.delete(file);
+      for (const file of event.files) {
+        diagnosticCollection.delete(file);
+        updateQFunctionDependentDiagnostics(file);
+      }
     })
   );
   context.subscriptions.push(
     vscode.workspace.onDidRenameFiles(event => {
       for (const file of event.files) {
         diagnosticCollection.delete(file.oldUri);
+        updateQFunctionDependentDiagnostics(file.oldUri);
+        updateQFunctionDependentDiagnostics(file.newUri);
         if (isWorkspaceScriptAuditPath(file.newUri.fsPath)) {
           void diagnoseFileFromDisk(file.newUri);
         }
@@ -3066,14 +3140,27 @@ tr:hover{background:#2a2a2a}
 
   // 面板跟踪: 防止重复打开, 在当前列打开不拆分
   const trackedPanels = new Map<string, vscode.WebviewPanel>();
-  function getOrCreatePanel(id: string, title: string, html: string): vscode.WebviewPanel {
+  const databaseBackupStateKey = 'boo.database.autoBackup';
+  let databaseAutoBackupEnabled = (
+    context.globalState.get<boolean>(databaseBackupStateKey)
+    ?? vscode.workspace.getConfiguration('boo').get<boolean>('database.autoBackup')
+  ) !== false;
+  let databaseBackupUpdate: Promise<void> | undefined;
+
+  async function saveDatabaseBackupPreference(enabled: boolean): Promise<void> {
+    // A host that has not registered the old configuration can still save extension state.
+    await context.globalState.update(databaseBackupStateKey, enabled);
+    databaseAutoBackupEnabled = enabled;
+  }
+
+  function getOrCreatePanel(id: string, title: string, html: string, allowInlineEventHandlers = true): vscode.WebviewPanel {
     const existing = trackedPanels.get(id);
     if (existing) { existing.reveal(); return existing; }
     const panel = vscode.window.createWebviewPanel(id, title, { viewColumn: vscode.ViewColumn.Active, preserveFocus: true }, { enableScripts: true });
     panel.webview.html = secureWebviewHtml(
       panel.webview,
       html,
-      { allowInlineEventHandlers: true }
+      { allowInlineEventHandlers }
     );
     panel.onDidDispose(() => trackedPanels.delete(id));
     trackedPanels.set(id, panel);
@@ -3154,6 +3241,18 @@ progress::-webkit-progress-value{background:linear-gradient(90deg,#0ea5e9,#00d4f
     }),
     vscode.commands.registerCommand('boo.showStdMode', () => {
       getOrCreatePanel('booStd', 'BOO StdMode代码表', buildStdModeTable());
+    }),
+    vscode.commands.registerCommand('boo.showOfficialSkillAssets', () => {
+      const title = '官方技能素材位置';
+      const file = path.join(context.extensionPath, 'media', 'official-skill-assets.html');
+      let html: string;
+      try {
+        html = fs.readFileSync(file, 'utf8');
+      } catch {
+        void vscode.window.showErrorMessage('无法打开「官方技能素材位置」');
+        return;
+      }
+      getOrCreatePanel('booOfficialSkillAssets', title, html, false);
     }),
     vscode.commands.registerCommand('boo.formatScript', async () => {
       const editor = vscode.window.activeTextEditor;
@@ -3774,23 +3873,26 @@ el.textContent=e.data.text||'扫描完成';
     // ---- 变量统计 - GPTea ----
     vscode.commands.registerCommand('boo.analyzeVariables', () => analyzeVariables()),
 
-    // ---- ANIS特殊符号 ----
+    // ---- 特殊符号 ----
     vscode.commands.registerCommand('boo.showAnisSymbols', () => {
       const panel = vscode.window.createWebviewPanel(
-        'booAnis', 'BOO ANIS特殊符号', vscode.ViewColumn.Active,
+        'booAnis', 'BOO 特殊符号', vscode.ViewColumn.Active,
         { enableScripts: true, retainContextWhenHidden: true }
       );
       panel.webview.html = secureWebviewHtml(
         panel.webview,
         buildAnisSymbolsHTML()
       );
-      panel.webview.onDidReceiveMessage(msg => {
-        if (msg.type === 'insertSymbol') {
-          const editor = vscode.window.activeTextEditor;
-          if (editor) {
-            editor.edit(eb => eb.insert(editor.selection.active, msg.symbol));
-          }
+      panel.webview.onDidReceiveMessage(async msg => {
+        if (msg.type !== 'copySymbol' || typeof msg.symbol !== 'string' || !msg.symbol
+          || msg.symbol.length > 32 || !Number.isSafeInteger(msg.requestId)) return;
+        let ok = true;
+        try {
+          await vscode.env.clipboard.writeText(msg.symbol);
+        } catch {
+          ok = false;
         }
+        void panel.webview.postMessage({ type: 'symbolCopyResult', requestId: msg.requestId, ok });
       });
     }),
 
@@ -3834,12 +3936,25 @@ el.textContent=e.data.text||'扫描完成';
       let databasePanelDisposed = false;
       let selectedDatabaseFile: string | undefined;
       let workspaceDatabaseSource: WorkspaceDatabaseSource | undefined;
+      let manualMdbPreview: 'configured' | 'optional' | undefined;
+      const detailKinds = new Map<string, DatabaseDetailKind>();
+      const databaseWorkspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      function sendDatabaseBackupState(error?: string): void {
+        if (!databasePanelDisposed) {
+          void panel.webview.postMessage({ type: 'databaseBackupState', enabled: databaseAutoBackupEnabled, error });
+        }
+      }
+      const workspaceChange = vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        if (vscode.workspace.workspaceFolders?.[0]?.uri.fsPath !== databaseWorkspace) panel.dispose();
+      });
       panel.onDidDispose(() => {
+        workspaceChange.dispose();
         databasePanelDisposed = true;
         databaseRequestVersion++;
         databaseSession?.dispose();
         databaseSession = undefined;
         databasePanel = undefined;
+        postToSidebar({ type: 'clearDatabaseDetail', detailKind: 'other' });
       });
       panel.onDidChangeViewState(event => {
         if (!event.webviewPanel.visible) {
@@ -3850,6 +3965,25 @@ el.textContent=e.data.text||'扫描完成';
       panel.webview.html = databaseViewerWebviewHtml(context, panel.webview);
 
       panel.webview.onDidReceiveMessage(async msg => {
+        if (msg.type === 'setDatabaseAutoBackup') {
+          if (typeof msg.enabled !== 'boolean') return;
+          if (databaseMutationPending || databaseBackupUpdate) {
+            sendDatabaseBackupState('数据库正在处理上一次操作，请稍候再更改自动备份设置');
+            return;
+          }
+          let error: string | undefined;
+          const update = saveDatabaseBackupPreference(msg.enabled);
+          databaseBackupUpdate = update;
+          try {
+            await update;
+          } catch (e: unknown) {
+            error = '自动备份设置保存失败：' + (e instanceof Error ? e.message : String(e));
+          } finally {
+            if (databaseBackupUpdate === update) databaseBackupUpdate = undefined;
+            sendDatabaseBackupState(error);
+          }
+          return;
+        }
         if (msg.type === 'selectDatabaseFile') {
           if (databaseMutationPending) return;
           const selected = await vscode.window.showOpenDialog({
@@ -3863,6 +3997,8 @@ el.textContent=e.data.text||'扫描完成';
           databaseSession = undefined;
           selectedDatabaseFile = selected[0].fsPath;
           workspaceDatabaseSource = undefined;
+          detailKinds.clear();
+          manualMdbPreview = undefined;
           postToSidebar({ type: 'clearDatabaseDetail', detailKind: 'other' });
           // Reuse the same ready branch; the selected path comes only from the native picker.
           msg = { type: 'ready' };
@@ -3872,6 +4008,9 @@ el.textContent=e.data.text||'扫描完成';
           databaseRequestVersion++;
           databaseSession?.dispose();
           databaseSession = undefined;
+          detailKinds.clear();
+          manualMdbPreview = undefined;
+          postToSidebar({ type: 'clearDatabaseDetail', detailKind: 'other' });
           msg = { type: 'ready' };
         }
         if (msg.type === 'clearDatabaseDetail') {
@@ -3882,122 +4021,83 @@ el.textContent=e.data.text||'扫描完成';
           return;
         }
         if (msg.type === 'showDatabaseDetail') {
+          const detailKind = detailKinds.get(msg.tableId);
+          if (!detailKind) return;
           const itemName = msg.name || '';
           const fields = msg.fields || {};
           const columnLabels = msg.columnLabels || {};
           const columnDescriptions = msg.columnDescriptions || {};
-          const detailKind = classifyDatabaseDetail(msg.tableName, msg.tableLabel);
-          // A manually chosen database is not bound to the workspace's ancillary files.
-          // Keep its typed fields, but never read or offer to edit another server's files.
-          if (selectedDatabaseFile || !vscode.workspace.workspaceFolders?.[0]) {
-            postToSidebar({ type: 'showDatabaseDetail', detailKind, name: itemName,
-              fields, columnLabels, columnDescriptions, fieldsOnly: true });
+          const wsRoot2 = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+          const baseDetail = { type: 'showDatabaseDetail', detailKind, name: itemName,
+            fields, columnLabels, columnDescriptions };
+          const fieldsOnly = Boolean(selectedDatabaseFile);
+          const patchPreview = manualMdbPreview === 'configured'
+            || (manualMdbPreview === 'optional' && msg.previewWithClient === true);
+          if (!wsRoot2 || (fieldsOnly && !patchPreview)) {
+            postToSidebar({ ...baseDetail, fieldsOnly: true });
             return;
           }
-          const wsRoot2 = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-          if (wsRoot2) {
-            const engineRoot2 = resolveEngineRoot(wsRoot2);
-            const envirDir2 = path.join(engineRoot2, 'Mir200', 'Envir');
-            if (detailKind === 'monster') {
-              const supplement = loadMonsterDatabaseDetail(envirDir2, itemName);
-              const preview = buildMonsterIconPreviews(supplement.icons, resolvePakImageAsset);
-              const activeEngine = normalizeEngineId(
-                vscode.workspace.getConfiguration('boo').get<string>('engine', 'GOM')
-              );
-              const body = describeMonsterBodyAppearance(
-                envirDir2,
-                itemName,
-                fields,
-                activeEngine
-              );
-              const bodyAsset = body.source === 'archive' && body.pakName
-                ? resolveCachedPatchPakImageAsset(body.pakName, body.imageIndex)
-                : body.source === 'will' && body.willIndex !== undefined
-                  ? resolvePakImageAsset(body.willIndex, body.imageIndex)
-                  : { url: '' };
-              postToSidebar({
-                type: 'showDatabaseDetail',
-                detailKind,
-                name: itemName,
-                fields,
-                columnLabels,
-                columnDescriptions,
-                dropRateText: supplement.dropRateText,
-                dropRateFileName: supplement.dropRateFileName,
-                iconText: supplement.iconText,
-                iconFileName: supplement.iconFileName,
-                monsterIcons: preview.icons,
-                iconConfigTruncated: preview.iconConfigTruncated,
-                monsterBody: { ...body, ...bodyAsset },
-              });
+          const engineRoot2 = resolveEngineRoot(wsRoot2);
+          const envirDir2 = path.join(engineRoot2, 'Mir200', 'Envir');
+          if (detailKind === 'monster') {
+            const body = describeMonsterBodyAppearance(
+              manualMdbPreview === 'optional' ? undefined : envirDir2, itemName, fields, activeEngine.id
+            );
+            const monsterBody = resolveMonsterBodyPreview(body, resolveCachedPatchPakImageAsset, resolvePakImageAsset);
+            if (fieldsOnly) {
+              postToSidebar({ ...baseDetail, fieldsOnly, patchPreview, monsterBody });
               return;
             }
-
-            if (detailKind !== 'item') {
-              postToSidebar({
-                type: 'showDatabaseDetail',
-                detailKind,
-                name: itemName,
-                fields,
-                columnLabels,
-                columnDescriptions,
-              });
-              return;
-            }
-
-            let topDesc = '', itemDesc = '';
-            try {
-              const tp = path.join(envirDir2, 'ItemDescTopList.txt');
-              if (fs.existsSync(tp)) {
-                const tc = readFileGBK(fs.readFileSync(tp));
-                for (const l of tc.split(String.fromCharCode(10))) {
-                  const eq = l.indexOf('=');
-                  if (eq > 0 && l.substring(0, eq).trim() === itemName) { topDesc = l.substring(eq + 1).trim(); break; }
-                }
-              }
-            } catch (e) {
-              console.warn('[BOO] 读取物品描述(Top)失败:', e instanceof Error ? e.message : String(e));
-            }
-            try {
-              const dp = path.join(envirDir2, 'ItemDescList.txt');
-              if (fs.existsSync(dp)) {
-                const dc = readFileGBK(fs.readFileSync(dp));
-                for (const l of dc.split(String.fromCharCode(10))) {
-                  const eq = l.indexOf('=');
-                  if (eq > 0 && l.substring(0, eq).trim() === itemName) { itemDesc = l.substring(eq + 1).trim(); break; }
-                }
-              }
-            } catch (e) {
-              console.warn('[BOO] 读取物品描述(Desc)失败:', e instanceof Error ? e.message : String(e));
-            }
-            const allText = (topDesc + String.fromCharCode(10) + itemDesc);
-            const descriptionMedia = resolveItemDescriptionMedia(allText, resolvePakImage);
-            const itemImageReference = resolveItemImageReference(findItemLooksValue(fields));
-            const itemImage = itemImageReference
-              ? resolveCachedPatchPakImage(itemImageReference.pakName, itemImageReference.imageIndex)
-              : '';
+            const supplement = loadMonsterDatabaseDetail(envirDir2, itemName);
+            const preview = buildMonsterIconPreviews(supplement.icons, resolvePakImageAsset);
             postToSidebar({
-              type: 'showDatabaseDetail',
-              detailKind,
-              name: itemName,
-              topDesc,
-              itemDesc,
-              fields,
-              columnLabels,
-              columnDescriptions,
-              images: descriptionMedia.images,
-              animatedImages: descriptionMedia.animations,
-              itemImage,
-              itemImageLabel: itemImageReference
-                ? `${itemImageReference.pakName}.${activeEngine.archiveExtensions[0]} / ${String(itemImageReference.imageIndex).padStart(6, '0')}`
-                : '',
+              ...baseDetail,
+              dropRateText: supplement.dropRateText,
+              dropRateFileName: supplement.dropRateFileName,
+              iconText: supplement.iconText,
+              iconFileName: supplement.iconFileName,
+              monsterIcons: preview.icons,
+              iconConfigTruncated: preview.iconConfigTruncated,
+              monsterBody,
             });
+            return;
           }
+
+          if (detailKind !== 'item') {
+            postToSidebar({ ...baseDetail, fieldsOnly });
+            return;
+          }
+
+          const reference = resolveItemImageReference(findItemLooksValue(fields));
+          const asset = reference ? resolveCachedPatchPakImageAsset(reference.pakName, reference.imageIndex) : undefined;
+          const itemPreview = {
+            itemImage: asset?.url || '',
+            itemImageLabel: reference
+              ? `${asset?.archiveName || reference.pakName} / ${String(reference.imageIndex).padStart(6, '0')}`
+              : '',
+          };
+          if (fieldsOnly) {
+            postToSidebar({ ...baseDetail, fieldsOnly, patchPreview, ...itemPreview });
+            return;
+          }
+          const { topDesc, itemDesc } = loadItemDatabaseDescriptions(envirDir2, itemName);
+          const descriptionMedia = resolveItemDescriptionMedia(`${topDesc}\n${itemDesc}`, resolvePakImage);
+          postToSidebar({
+            ...baseDetail,
+            ...itemPreview,
+            topDesc,
+            itemDesc,
+            images: descriptionMedia.images,
+            animatedImages: descriptionMedia.animations,
+          }, { envirDirectory: envirDir2, engine: activeEngine.id });
           return;
         }
         if (msg.type === 'ready') {
           const sourceRequestVersion = databaseRequestVersion;
           try {
+            if (databaseBackupUpdate) await databaseBackupUpdate.catch(() => {});
+            if (databasePanelDisposed || sourceRequestVersion !== databaseRequestVersion) return;
+            sendDatabaseBackupState();
             const wsFolders = vscode.workspace.workspaceFolders;
             if ((!wsFolders || wsFolders.length === 0) && !selectedDatabaseFile) {
               panel.webview.postMessage({ type: 'databaseCatalog', tables: [], dbType: '未打开工作区', totalCount: 0 });
@@ -4007,22 +4107,37 @@ el.textContent=e.data.text||'扫描完成';
             const engineRoot = resolveEngineRoot(wsRoot);
             const databaseProfile = !selectedDatabaseFile && activeEngine.id === '996PC' ? '996pc' : 'legacy';
             if (!selectedDatabaseFile && !databaseSession) {
-              workspaceDatabaseSource = resolveWorkspaceDatabaseSource(engineRoot, databaseProfile);
+              workspaceDatabaseSource = resolveWorkspaceDatabaseSource(engineRoot, databaseProfile, activeEngine.id);
+            } else if (!databaseSession && wsFolders?.length && selectedDatabaseFile
+              && activeEngine.id === 'GOM' && path.extname(selectedDatabaseFile).toLowerCase() === '.mdb') {
+              manualMdbPreview = 'optional';
+              try {
+                const configured = resolveWorkspaceDatabaseSource(engineRoot, 'legacy', activeEngine.id);
+                if (configured.source === 'setup' && path.relative(configured.path, fs.realpathSync(selectedDatabaseFile)) === '') {
+                  manualMdbPreview = 'configured';
+                }
+              } catch { /* The manual picker also supports servers with an unknown or missing database configuration. */ }
             }
             const dbPath = selectedDatabaseFile || workspaceDatabaseSource!.path;
             const initializingSession = databaseSession ||= new DatabaseBrowserSession(dbPath, databaseProfile);
             const catalog = await initializingSession.initialize();
             if (!databasePanelDisposed && sourceRequestVersion === databaseRequestVersion
-              && databaseSession === initializingSession) panel.webview.postMessage({
-              type: 'databaseCatalog', ...catalog,
-              sourcePath: dbPath,
-              sourceDescription: selectedDatabaseFile ? '手动选择数据库' : workspaceDatabaseSource!.description,
-            });
+              && databaseSession === initializingSession) {
+              detailKinds.clear();
+              for (const table of catalog.tables) detailKinds.set(table.id, classifyDatabaseDetail(table.name, table.label));
+              panel.webview.postMessage({
+                type: 'databaseCatalog', ...catalog, sourcePath: dbPath,
+                manualPatchPreviewAvailable: manualMdbPreview === 'optional',
+                sourceDescription: selectedDatabaseFile ? '手动选择数据库' : workspaceDatabaseSource!.description,
+              });
+            }
           } catch (e: unknown) {
             if (databasePanelDisposed || sourceRequestVersion !== databaseRequestVersion) return;
             databaseSession?.dispose();
             databaseSession = undefined;
             workspaceDatabaseSource = undefined;
+            detailKinds.clear();
+            manualMdbPreview = undefined;
             postToSidebar({ type: 'clearDatabaseDetail', detailKind: 'other' });
             panel.webview.postMessage({ type: 'databaseCatalog', tables: [], dbType: '数据库来源不可用', totalCount: 0 });
             panel.webview.postMessage({ type: 'databaseError', error: e instanceof Error ? e.message : String(e) });
@@ -4049,7 +4164,10 @@ el.textContent=e.data.text||'扫描完成';
           databaseMutationPending = true;
           databaseRequestVersion++;
           try {
+            if (databaseBackupUpdate) await databaseBackupUpdate;
+            if (databasePanelDisposed) return;
             if (!databaseSession) throw new Error('数据库尚未初始化');
+            databaseSession.setAutoBackupEnabled(databaseAutoBackupEnabled);
             if (msg.type === 'undoDatabaseMutation') {
               const result = await databaseSession.undoLastMutation();
               const catalog = await databaseSession.initialize();
@@ -5388,6 +5506,8 @@ render('');
   );
 
   outputChannel.appendLine('BOO脚本助手语言功能已激活！');
+  return (engine: EngineId, drafts: ReadonlyMap<string,string>, allowFile: (file: string) => boolean) =>
+    variableScanOptions(false,{engine,drafts,allowFile});
 }
 
 export function deactivateAssistant() {
@@ -5762,6 +5882,28 @@ async function findQuestDiaryTextFiles(
 
 function scriptDefinitionPathKey(filePath: string): string {
   return path.resolve(filePath).toLowerCase();
+}
+
+function qFunctionMessageLabelLookup(envir: string, source?: vscode.TextDocument, dependencies?: Set<string>) {
+  const documents = new Map(vscode.workspace.textDocuments.filter(doc => doc.uri.scheme === 'file')
+    .map(doc => [scriptDefinitionPathKey(doc.fileName), doc] as const));
+  if (source) documents.set(scriptDefinitionPathKey(source.fileName), source);
+  let realEnvir: string | undefined;
+  return createQFunctionLabelLookup(envir, file => {
+    const key = scriptDefinitionPathKey(file);
+    dependencies?.add(key);
+    const opened = documents.get(key);
+    try {
+      realEnvir ??= fs.realpathSync(envir);
+      // A file-backed buffer can exist before the file itself is saved.
+      const onDisk = fs.existsSync(file);
+      const real = fs.realpathSync(onDisk ? file : path.dirname(file));
+      if (!isPathInside(realEnvir, real)) return undefined;
+      if (opened) return opened.getText();
+      if (onDisk && fs.statSync(real).isFile()) return decodeTextFile(fs.readFileSync(real)).text;
+    } catch { /* The target may be missing or inaccessible. */ }
+    return undefined;
+  });
 }
 
 /**

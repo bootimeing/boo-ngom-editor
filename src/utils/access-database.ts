@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { spawn } from 'child_process';
+import { ChildProcessWithoutNullStreams, spawn } from 'child_process';
 
 interface ReaderColumn {
   name: string;
@@ -108,6 +108,7 @@ export class AccessDatabaseSession {
   public readonlyReason = '';
   private snapshot: Snapshot | undefined;
   private provider: Provider | undefined;
+  private bridge: AccessBridge | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private nextToken = 1;
   private generation = 0;
@@ -136,20 +137,24 @@ export class AccessDatabaseSession {
     });
   }
 
-  async createRow(tableName: string, values: Record<string, unknown>): Promise<AccessMutationResult> {
+  async createRow(tableName: string, values: Record<string, unknown>, autoBackup = true): Promise<AccessMutationResult> {
     return this.enqueue(async () => {
       const meta = await this.writableTable(tableName);
       const normalized = normalizeValues(meta, values);
       if (Object.keys(normalized).length === 0) throw new Error('没有可新增的字段');
-      return this.mutate(meta, [{ kind: 'create', values: normalized, rowId: this.nextToken++ }]);
+      return this.mutate(meta, [{ kind: 'create', values: normalized, rowId: this.nextToken++ }], autoBackup);
     });
   }
 
-  async updateRow(tableName: string, rowId: unknown, values: Record<string, unknown>): Promise<AccessMutationResult> {
-    return this.updateRows(tableName, [{ rowId, values }]);
+  async updateRow(tableName: string, rowId: unknown, values: Record<string, unknown>, autoBackup = true): Promise<AccessMutationResult> {
+    return this.updateRows(tableName, [{ rowId, values }], autoBackup);
   }
 
-  async updateRows(tableName: string, updates: { rowId: unknown; values: Record<string, unknown> }[]): Promise<AccessMutationResult> {
+  async updateRows(
+    tableName: string,
+    updates: { rowId: unknown; values: Record<string, unknown> }[],
+    autoBackup = true
+  ): Promise<AccessMutationResult> {
     return this.enqueue(async () => {
       const meta = await this.writableTable(tableName);
       if (!Array.isArray(updates) || updates.length === 0 || updates.length > 200) throw new Error('单次需要修改 1 至 200 行记录');
@@ -165,15 +170,15 @@ export class AccessDatabaseSession {
         return { kind: 'update', rowId: token, where: this.rowWhere(meta, token), values };
       });
       if (cellCount > 20000) throw new Error('单次最多修改 20000 个单元格');
-      return this.mutate(meta, operations);
+      return this.mutate(meta, operations, autoBackup);
     });
   }
 
-  async deleteRow(tableName: string, rowId: unknown): Promise<AccessMutationResult> {
+  async deleteRow(tableName: string, rowId: unknown, autoBackup = true): Promise<AccessMutationResult> {
     return this.enqueue(async () => {
       const meta = await this.writableTable(tableName);
       const token = normalizeToken(rowId);
-      return this.mutate(meta, [{ kind: 'delete', rowId: token, where: this.rowWhere(meta, token) }]);
+      return this.mutate(meta, [{ kind: 'delete', rowId: token, where: this.rowWhere(meta, token) }], autoBackup);
     });
   }
 
@@ -201,8 +206,8 @@ export class AccessDatabaseSession {
         }
         if (generation !== this.generation) throw new Error('MDB 会话已刷新，已取消撤销');
         const safetyBackup = makeBackupPath(this.filePath);
-        await runBridge(this.provider, { action: 'replace', sourcePath: this.filePath, candidatePath, expectedSha256: expectedSourceSha256, expectedCandidateSha256: backup.sha256, backupPath: safetyBackup });
-        this.reset();
+        await this.bridgeFor(this.provider).request({ action: 'replace', sourcePath: this.filePath, candidatePath, expectedSha256: expectedSourceSha256, expectedCandidateSha256: backup.sha256, backupPath: safetyBackup });
+        if (generation === this.generation) this.reset();
         return safetyBackup;
       } finally {
         try { fs.unlinkSync(candidatePath); } catch { /* Replacement consumes the verified candidate. */ }
@@ -214,6 +219,8 @@ export class AccessDatabaseSession {
   reset(): void {
     this.generation++;
     this.snapshot = undefined;
+    this.bridge?.close();
+    this.bridge = undefined;
     this.provider = undefined;
     this.metadata = [];
     this.readonlyReason = '';
@@ -244,6 +251,7 @@ export class AccessDatabaseSession {
     for (const table of snapshot.tables.values()) table.tokens = table.rows.map(() => this.nextToken++);
     let bridgeTables: BridgeTable[] = [];
     let provider: Provider | undefined;
+    let bridge: AccessBridge | undefined;
     let reason = '';
     const errors: string[] = [];
     if (snapshot.encrypted) reason = '受密码保护或加密的 MDB 暂不支持编辑';
@@ -251,24 +259,44 @@ export class AccessDatabaseSession {
     else if (!fs.existsSync(bridgePath)) reason = '缺少 MDB 写入桥接程序，当前仍可只读浏览';
     else {
       for (const candidate of providerCandidates()) {
+        if (generation !== this.generation) break;
+        let attempt: AccessBridge | undefined;
         try {
-          await runBridge(candidate, { action: 'probe' });
-          const result = await runBridge(candidate, { action: 'inspect', filePath: this.filePath });
+          attempt = new AccessBridge(candidate);
+          await attempt.request({ action: 'probe' });
+          if (generation !== this.generation) break;
+          const result = await attempt.request({ action: 'inspect', filePath: this.filePath });
           if (!validBridgeTables(result.tables)) throw new Error('Provider 未返回有效且完整的表结构');
           bridgeTables = result.tables;
           provider = candidate;
+          bridge = attempt;
           break;
-        } catch (error) { errors.push(`${candidate.name}: ${errorMessage(error)}`); }
+        } catch (error) {
+          errors.push(`${candidate.name}: ${errorMessage(error)}`);
+        } finally {
+          if (attempt !== bridge) attempt?.close();
+        }
       }
       if (!provider) reason = `没有可用的 MDB 写入 Provider，当前仍可只读浏览。${errors.join('；')}`;
     }
-    if (generation !== this.generation) throw new Error('MDB 会话已刷新，请重新打开数据表');
-    if (fileSha256(this.filePath) !== snapshot.sha256) throw new Error('MDB 在读取期间被其他程序修改，请刷新数据库后重试');
+    try {
+      if (generation !== this.generation) throw new Error('MDB 会话已刷新，请重新打开数据表');
+      if (fileSha256(this.filePath) !== snapshot.sha256) throw new Error('MDB 在读取期间被其他程序修改，请刷新数据库后重试');
+      this.metadata = [...snapshot.tables].map(([name, table]) => makeMetadata(name, table, bridgeTables.find(item => item.name === name), reason));
+    } catch (error) {
+      bridge?.close();
+      throw error;
+    }
     this.provider = provider;
+    this.bridge = bridge;
     this.readonlyReason = reason;
     this.snapshot = snapshot;
-    this.metadata = [...snapshot.tables].map(([name, table]) => makeMetadata(name, table, bridgeTables.find(item => item.name === name), reason));
     return this.metadata;
+  }
+
+  private bridgeFor(provider: Provider): AccessBridge {
+    if (!this.bridge || this.bridge.isClosed) this.bridge = new AccessBridge(provider);
+    return this.bridge;
   }
 
   private getTable(name: string): SnapshotTable {
@@ -301,32 +329,42 @@ export class AccessDatabaseSession {
     return where;
   }
 
-  private async mutate(meta: AccessTableMetadata, operations: Mutation[]): Promise<AccessMutationResult> {
+  private async mutate(meta: AccessTableMetadata, operations: Mutation[], autoBackup: boolean): Promise<AccessMutationResult> {
     const before = this.snapshot;
     const provider = this.provider;
     if (!before || !provider) throw new Error('MDB 编辑会话尚未初始化');
     const generation = this.generation;
     const candidatePath = path.join(path.dirname(this.filePath), `.boo-access-${process.pid}-${crypto.randomBytes(12).toString('hex')}.mdb`);
-    let backupPath = '';
     try {
       fs.copyFileSync(this.filePath, candidatePath, fs.constants.COPYFILE_EXCL);
       if (fileSha256(candidatePath) !== before.sha256) throw new Error('MDB 源文件在复制期间发生变化，请刷新后重试');
-      const result = await runBridge(provider, { action: 'mutate', filePath: candidatePath, tableName: meta.name, operations: operations.map(({ rowId: _rowId, ...operation }) => operation) });
+      const bridge = this.bridgeFor(provider);
+      const result = await bridge.request({ action: 'mutate', filePath: candidatePath, tableName: meta.name, operations: operations.map(({ rowId: _rowId, ...operation }) => operation) });
       const after = readSnapshot(candidatePath);
       const rowId = verifyCandidate(before, after, meta, operations);
       if (result.rowCount !== after.tables.get(meta.name)?.rows.length) throw new Error('MDB 保存后的记录数与 Provider 报告不一致');
       if (generation !== this.generation) throw new Error('MDB 会话已刷新，已取消保存');
       if (fileSha256(this.filePath) !== before.sha256) throw new Error('MDB 已被其他程序修改，为避免覆盖外部数据，本次保存已取消');
-      backupPath = makeBackupPath(this.filePath);
-      await runBridge(provider, { action: 'replace', sourcePath: this.filePath, candidatePath, expectedSha256: before.sha256, expectedCandidateSha256: after.sha256, backupPath });
-      // The verified snapshot belongs to the bytes just committed. Never silently reread and remap old tokens.
-      this.snapshot = after;
-      for (const item of this.metadata) {
-        const table = after.tables.get(item.name);
-        if (table) {
-          item.rowCount = table.rows.length;
-          const reason = identityReadOnlyReason(table, item);
-          if (reason) { item.editable = false; item.readonlyReason = reason; }
+      const backupPath = autoBackup ? makeBackupPath(this.filePath) : '';
+      await bridge.request({
+        action: 'replace',
+        sourcePath: this.filePath,
+        candidatePath,
+        expectedSha256: before.sha256,
+        expectedCandidateSha256: after.sha256,
+        backupPath,
+        skipBackup: !autoBackup,
+      });
+      // Keep the verified row identities only while the same session is active.
+      if (generation === this.generation) {
+        this.snapshot = after;
+        for (const item of this.metadata) {
+          const table = after.tables.get(item.name);
+          if (table) {
+            item.rowCount = table.rows.length;
+            const reason = identityReadOnlyReason(table, item);
+            if (reason) { item.editable = false; item.readonlyReason = reason; }
+          }
         }
       }
       return { backupPath, rowCount: after.tables.get(meta.name)!.rows.length, preMutationSha256: before.sha256, postMutationSha256: after.sha256, ...(rowId === undefined ? {} : { rowId }) };
@@ -350,46 +388,115 @@ function providerCandidates(): Provider[] {
   ].filter(item => fs.existsSync(item.executable));
 }
 
-function runBridge(provider: Provider, request: Record<string, unknown>): Promise<BridgeResult> {
-  const payload = JSON.stringify(request);
-  if (Buffer.byteLength(payload, 'utf8') > MAX_BRIDGE_BYTES) return Promise.reject(new Error('MDB 单次修改内容超过安全上限'));
-  return new Promise((resolve, reject) => {
+interface BridgeRequest {
+  resolve: (result: BridgeResult) => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+  output: Buffer[];
+  stderr: Buffer[];
+  bytes: number;
+}
+
+/** Reuse one provider process while retaining one transaction and verification per write. */
+class AccessBridge {
+  private readonly child: ChildProcessWithoutNullStreams;
+  private pending: BridgeRequest | undefined;
+  private failure: Error | undefined;
+  private closing = false;
+
+  constructor(provider: Provider) {
     const providerKey = provider.name === 'Microsoft.Jet.OLEDB.4.0' ? 'Jet4' : provider.name === 'Microsoft.ACE.OLEDB.12.0' ? 'ACE12' : 'ACE16';
-    const child = spawn(provider.executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', bridgePath, '-Provider', providerKey], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    const output: Buffer[] = [];
-    const errors: Buffer[] = [];
-    let bytes = 0;
-    let done = false;
-    const finish = (error?: Error, result?: BridgeResult): void => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      if (error) reject(error); else resolve(result!);
-    };
-    const timer = setTimeout(() => { child.kill(); finish(new Error('MDB 写入组件在 60 秒内没有响应，操作已取消')); }, 60000);
-    const collect = (target: Buffer[], chunk: Buffer): void => {
-      bytes += chunk.length;
-      if (bytes > MAX_BRIDGE_BYTES) { child.kill(); finish(new Error('MDB 写入组件输出超过安全上限，操作已取消')); }
-      else target.push(chunk);
-    };
-    child.stdout.on('data', (chunk: Buffer) => collect(output, chunk));
-    child.stderr.on('data', (chunk: Buffer) => collect(errors, chunk));
-    child.on('error', error => finish(new Error(`MDB 写入组件启动失败: ${error.message}`)));
-    child.stdin.on('error', error => finish(new Error(`MDB 请求传输失败: ${error.message}`)));
-    child.on('close', code => {
-      if (done) return;
-      const text = Buffer.concat(output).toString('utf8').replace(/^\uFEFF/, '').trim();
-      let result: BridgeResult;
-      try {
-        result = JSON.parse(text) as BridgeResult;
-        if (!result || typeof result !== 'object' || Array.isArray(result) || typeof result.ok !== 'boolean') throw new Error('Invalid bridge envelope');
-      }
-      catch { finish(new Error(`MDB 写入组件返回无效响应 (退出码 ${code}): ${Buffer.concat(errors).toString('utf8').slice(0, 2000) || text.slice(0, 2000)}`)); return; }
-      if (code !== 0 || result.ok !== true) finish(new Error(`MDB 操作失败: ${String(result.error || Buffer.concat(errors).toString('utf8') || `退出码 ${code}`).slice(0, 3000)}`));
-      else finish(undefined, result);
+    this.child = spawn(provider.executable, [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', bridgePath, '-Provider', providerKey, '-Stream',
+    ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+
+    this.child.stdout.on('data', (chunk: Buffer) => this.readResponse(chunk));
+    this.child.stderr.on('data', (chunk: Buffer) => {
+      const pending = this.pending;
+      if (pending && this.countBytes(pending, chunk)) pending.stderr.push(chunk);
     });
-    child.stdin.end(payload, 'utf8');
-  });
+    this.child.on('error', error => this.fail(new Error(`MDB 写入组件启动失败: ${error.message}`)));
+    this.child.stdin.on('error', error => this.fail(new Error(`MDB 请求传输失败: ${error.message}`)));
+    this.child.on('close', (code, signal) => {
+      if (this.closing && !this.pending) return;
+      const details = this.pending ? Buffer.concat(this.pending.stderr).toString('utf8').trim().slice(0, 2000) : '';
+      this.fail(new Error(`MDB 写入组件已退出 (${signal || code})${details ? ': ' + details : ''}`));
+    });
+  }
+
+  get isClosed(): boolean {
+    return this.closing || !!this.failure;
+  }
+
+  request(request: Record<string, unknown>): Promise<BridgeResult> {
+    if (this.failure) return Promise.reject(this.failure);
+    if (this.closing) return Promise.reject(new Error('MDB 写入组件已关闭'));
+    if (this.pending) return Promise.reject(new Error('MDB 写入组件正在处理请求'));
+    const payload = JSON.stringify(request) + '\n';
+    if (Buffer.byteLength(payload) > MAX_BRIDGE_BYTES) return Promise.reject(new Error('MDB 单次修改内容超过安全上限'));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => this.fail(new Error('MDB 写入组件在 60 秒内没有响应，操作已取消')), 60000);
+      this.pending = { resolve, reject, timer, output: [], stderr: [], bytes: 0 };
+      this.child.stdin.write(payload, 'utf8');
+    });
+  }
+
+  close(): void {
+    if (this.isClosed) return;
+    this.closing = true;
+    // Let an operation already sent finish, then PowerShell exits on EOF.
+    this.child.stdin.end();
+  }
+
+  private countBytes(pending: BridgeRequest, chunk: Buffer): boolean {
+    pending.bytes += chunk.length;
+    if (pending.bytes <= MAX_BRIDGE_BYTES) return true;
+    this.fail(new Error('MDB 写入组件输出超过安全上限，操作已取消'));
+    return false;
+  }
+
+  private readResponse(chunk: Buffer): void {
+    if (this.failure) return;
+    const pending = this.pending;
+    const newline = chunk.indexOf(10);
+    if (!pending || (newline >= 0 && newline !== chunk.length - 1)) {
+      this.fail(new Error('MDB 写入组件返回了意外数据'));
+      return;
+    }
+    if (!this.countBytes(pending, chunk)) return;
+    pending.output.push(chunk);
+    if (newline < 0) return;
+
+    const text = Buffer.concat(pending.output).toString('utf8').trim();
+    let result: BridgeResult;
+    try {
+      result = JSON.parse(text) as BridgeResult;
+      if (!result || typeof result !== 'object' || Array.isArray(result) || typeof result.ok !== 'boolean') {
+        throw new Error('Invalid bridge envelope');
+      }
+    } catch {
+      const details = Buffer.concat(pending.stderr).toString('utf8').trim() || text;
+      this.fail(new Error(`MDB 写入组件返回无效响应: ${details.slice(0, 2000)}`));
+      return;
+    }
+    this.pending = undefined;
+    clearTimeout(pending.timer);
+    if (result.ok) pending.resolve(result);
+    else pending.reject(new Error(`MDB 操作失败: ${String(result.error || '未知错误').slice(0, 3000)}`));
+  }
+
+  private fail(error: Error): void {
+    if (this.failure) return;
+    this.failure = error;
+    const pending = this.pending;
+    this.pending = undefined;
+    if (pending) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.child.kill();
+  }
 }
 
 function readSnapshot(filePath: string): Snapshot {

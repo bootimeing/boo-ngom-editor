@@ -63,7 +63,7 @@ export async function auditServerReferences(root: string, engine: EngineId): Pro
   const names: Partial<Record<'monster' | 'item', Set<string>>> = {};
   let session: DatabaseBrowserSession | undefined;
   try {
-    const source = resolveWorkspaceDatabaseSource(root, engine === '996PC' ? '996pc' : 'legacy');
+    const source = resolveWorkspaceDatabaseSource(root, engine === '996PC' ? '996pc' : 'legacy', engine);
     report.database = source.path;
     session = new DatabaseBrowserSession(source.path, source.profile);
     const catalog = await session.initialize();

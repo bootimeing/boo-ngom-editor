@@ -1,16 +1,21 @@
 import * as vscode from 'vscode';
-import { findScriptSectionSymbols } from '../utils/document-symbols';
+import { describeScriptSectionLabel, findScriptSectionSymbols } from '../utils/document-symbols';
+import { LanguageIndex, normalizeEngineId } from '../utils/command-index';
 
 const DOC_SELECTOR: vscode.DocumentSelector = [
   { language: 'gomscript', scheme: 'file' },
-  { language: 'plaintext', scheme: 'file', pattern: '**/*.txt' }
+  { language: 'gomscript', scheme: 'untitled' },
+  { language: 'plaintext', scheme: 'file', pattern: '**/*.[tT][xX][tT]' }
 ];
 
-export function registerSymbolProvider(context: vscode.ExtensionContext): void {
-  const provider = vscode.languages.registerDocumentSymbolProvider(DOC_SELECTOR, {
+export function registerSymbolProvider(getIndex: () => LanguageIndex): vscode.Disposable {
+  return vscode.languages.registerDocumentSymbolProvider(DOC_SELECTOR, {
     provideDocumentSymbols(document) {
       const allText = document.getText();
-      return findScriptSectionSymbols(allText).map(section => {
+      const index = getIndex();
+      const engine = normalizeEngineId(vscode.workspace.getConfiguration('boo', document.uri).get('engine', index.engine));
+      const triggers = index.triggersByEngine.get(engine);
+      return findScriptSectionSymbols(allText, label => describeScriptSectionLabel(label, triggers, engine)).map(section => {
         const range = new vscode.Range(
           document.positionAt(section.rangeStart),
           document.positionAt(section.rangeEnd)
@@ -21,7 +26,7 @@ export function registerSymbolProvider(context: vscode.ExtensionContext): void {
         );
         return new vscode.DocumentSymbol(
           section.name,
-          '',
+          section.detail,
           section.kind === 'function' ? vscode.SymbolKind.Module : vscode.SymbolKind.Boolean,
           range,
           selectionRange
@@ -29,5 +34,4 @@ export function registerSymbolProvider(context: vscode.ExtensionContext): void {
       });
     }
   });
-  context.subscriptions.push(provider);
 }

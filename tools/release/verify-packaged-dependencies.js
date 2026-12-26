@@ -239,7 +239,12 @@ async function main() {
 
   const sourcePackage = JSON.parse(fs.readFileSync(sourceManifest, 'utf8'));
   const packagedPackage = JSON.parse(fs.readFileSync(packagedManifest, 'utf8'));
+  const lock = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'package-lock.json'), 'utf8'));
+  assert.equal(lock.version, sourcePackage.version);
+  assert.equal(lock.packages[''].version, sourcePackage.version);
+  assert.equal(packagedPackage.name, sourcePackage.name);
   assert.equal(packagedPackage.version, sourcePackage.version);
+  assert.equal(packagedPackage.main, sourcePackage.main);
   assert.equal(packagedPackage.icon, sourcePackage.icon, 'Packaged manifest icon must match the source manifest');
   const marketplaceIcon = verifyMarketplaceIcon(packagedRoot, packagedPackage);
   verifyRequiredPackagedFiles(
@@ -250,6 +255,15 @@ async function main() {
   verifyRequiredPackagedFiles(packagedRoot, REQUIRED_NPC_DIALOG_RUNTIME_FILES, 'Ctrl+F12');
   verifyRequiredPackagedFiles(packagedRoot, ['data/manual-gom.json', 'data/manual-gee.json', 'data/manual-996pc.json'], 'Script manuals');
   verifyRequiredPackagedFiles(packagedRoot, ['out/utils/access-database.js', 'tools/AccessBridge/access-bridge.ps1'], 'Access database');
+  verifyRequiredPackagedFiles(packagedRoot, [
+    'media/editor.html', 'media/anis-symbols.html', 'media/official-skill-assets.html',
+    'out/commands/item-drop-sources.js', 'out/utils/item-drop-sources.js',
+  ], 'Editor and assistant');
+  const title = fs.readFileSync(path.join(packagedRoot, 'readme.md'), 'utf8').split(/\r?\n/, 1)[0];
+  assert.equal(title, `# BOO 可视化编辑器 V${sourcePackage.version}`, 'Packaged README version mismatch');
+  const mainModules = verifyLocalModuleClosure(
+    packagedRoot, [packagedPackage.main], REQUIRED_NPC_DIALOG_DYNAMIC_ENTRY_FILES, 'Extension'
+  );
   const npcDialogModuleFiles = verifyLocalModuleClosure(
     packagedRoot,
     ['out/providers/npc-dialog-visual.js'],
@@ -316,6 +330,9 @@ async function main() {
     assert.ok(fs.existsSync(path.join(packagedRoot, relative)), `Missing table grid runtime: ${relative}`);
   }
   for (const relative of [
+    'tests', 'src', 'docs', 'artifacts', 'test-artifacts', '热血传奇策划',
+    'data/script-libraries', 'out/script-injection', 'media/script-injection.html',
+    'resources/script-injection.svg',
     'out/utils/db-cache.js',
     'out/providers/deepseek-view.js',
     'out/providers/deepseek-view.js.map',
@@ -329,8 +346,12 @@ async function main() {
   ]) {
     assert.equal(fs.existsSync(path.join(packagedRoot, relative)), false, `${relative} must not be packaged`);
   }
+  const dependencyTests = relativeFiles(path.join(packagedRoot, 'node_modules'))
+    .filter(file => /(?:^|\/)tests?(?:\/|\.js$)/i.test(file));
+  assert.deepEqual(dependencyTests, [], 'Dependency test files must not be packaged');
 
   console.log(`Packaged runtime verification passed: ${packageCount} production packages, `
+    + `main ${mainModules.length}-file local closure, `
     + `Ctrl+F12 ${npcDialogModuleFiles.length}-file local closure, SQL.js, XLS, Tabulator, native M2, `
     + `Marketplace icon ${marketplaceIcon.width}x${marketplaceIcon.height}/${marketplaceIcon.bytes} bytes.`);
 }

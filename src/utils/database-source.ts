@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type { EngineId } from '../types';
 import type { DatabaseProfile } from './database-browser';
 import { decodeTextFile } from './text';
 
@@ -19,7 +20,8 @@ export interface WorkspaceDatabaseSource {
  */
 export function resolveWorkspaceDatabaseSource(
   engineRoot: string,
-  profile: DatabaseProfile = 'legacy'
+  profile: DatabaseProfile = 'legacy',
+  engine?: EngineId
 ): WorkspaceDatabaseSource {
   const serverRoot = path.resolve(engineRoot);
   const mirDirectory = existingCaseInsensitivePath(path.join(serverRoot, 'Mir200'))
@@ -34,6 +36,9 @@ export function resolveWorkspaceDatabaseSource(
   const config = setupPath ? readSetupServerSection(setupPath) : new Map<string, string>();
   const mode = config.get('useaccessdb');
   if (mode !== undefined && mode !== '') {
+    if (engine === 'GOM' && mode === '1') {
+      return configuredFile(config.get('accessfilename'), 'AccessFileName', '.mdb');
+    }
     if (mode === '3') {
       return configuredFile(config.get('sqlitefilename'), 'SqliteFileName', '.db');
     }

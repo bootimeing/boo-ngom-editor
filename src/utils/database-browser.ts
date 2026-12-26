@@ -173,6 +173,7 @@ export class DatabaseBrowserSession {
   private readonly sourceIdentity = crypto.randomBytes(8).toString('hex');
   private readonly biff8Session: Biff8DatabaseSession | undefined;
   private readonly undoStack: DatabaseUndoEntry[] = [];
+  private autoBackupEnabled = true;
 
   constructor(
     private readonly dbDirectory: string,
@@ -181,6 +182,10 @@ export class DatabaseBrowserSession {
     this.biff8Session = profile === '996pc'
       ? new Biff8DatabaseSession(dbDirectory)
       : undefined;
+  }
+
+  setAutoBackupEnabled(enabled: boolean): void {
+    this.autoBackupEnabled = enabled;
   }
 
   async initialize(): Promise<DatabaseCatalog> {
@@ -324,18 +329,19 @@ export class DatabaseBrowserSession {
   }
 
   async createRow(tableId: string, values: Record<string, unknown>): Promise<DatabaseMutationResult> {
+    const autoBackup = this.autoBackupEnabled;
     if (this.biff8Session) {
-      const result = this.biff8Session.createRow(tableId, values);
+      const result = this.biff8Session.createRow(tableId, values, autoBackup);
       this.recordUndo(result, this.biff8Session.filePathForTable(tableId));
       return result;
     }
     const source = await this.getWritableSource(tableId);
     if (source.kind === 'access') {
-      return this.accessMutation(source, 'create', await this.getAccessSession(source.filePath).createRow(source.name, values));
+      return this.accessMutation(source, 'create', await this.getAccessSession(source.filePath).createRow(source.name, values, autoBackup));
     }
     const entries = this.normalizeMutationValues(source, values);
     let rowId = 0;
-    const backupPath = await this.persistSqliteMutation(source, database => {
+    const backupPath = await this.persistSqliteMutation(source, autoBackup, database => {
       if (entries.length === 0) {
         runPreparedStatement(database, `INSERT INTO ${quoteIdentifier(source.name)} DEFAULT VALUES`, []);
       } else {
@@ -363,20 +369,21 @@ export class DatabaseBrowserSession {
     rowId: unknown,
     values: Record<string, unknown>
   ): Promise<DatabaseMutationResult> {
+    const autoBackup = this.autoBackupEnabled;
     if (this.biff8Session) {
-      const result = this.biff8Session.updateRow(tableId, rowId, values);
+      const result = this.biff8Session.updateRow(tableId, rowId, values, autoBackup);
       this.recordUndo(result, this.biff8Session.filePathForTable(tableId));
       return result;
     }
     const source = await this.getWritableSource(tableId);
     if (source.kind === 'access') {
-      return this.accessMutation(source, 'update', await this.getAccessSession(source.filePath).updateRow(source.name, rowId, values));
+      return this.accessMutation(source, 'update', await this.getAccessSession(source.filePath).updateRow(source.name, rowId, values, autoBackup));
     }
     const normalizedRowId = normalizeRowId(rowId);
     const entries = this.normalizeMutationValues(source, values);
     if (entries.length === 0) throw new Error('没有可修改的字段');
     const assignments = entries.map(([column]) => `${quoteIdentifier(column)} = ?`).join(', ');
-    const backupPath = await this.persistSqliteMutation(source, database => {
+    const backupPath = await this.persistSqliteMutation(source, autoBackup, database => {
       runPreparedStatement(
         database,
         `UPDATE ${quoteIdentifier(source.name)} SET ${assignments} WHERE rowid = ?`,
@@ -395,17 +402,18 @@ export class DatabaseBrowserSession {
     tableId: string,
     updates: DatabaseRowUpdate[]
   ): Promise<DatabaseMutationResult> {
+    const autoBackup = this.autoBackupEnabled;
     if (this.biff8Session) {
-      const result = this.biff8Session.updateRows(tableId, updates);
+      const result = this.biff8Session.updateRows(tableId, updates, autoBackup);
       this.recordUndo(result, this.biff8Session.filePathForTable(tableId));
       return result;
     }
     const source = await this.getWritableSource(tableId);
     if (source.kind === 'access') {
-      return this.accessMutation(source, 'update', await this.getAccessSession(source.filePath).updateRows(source.name, updates));
+      return this.accessMutation(source, 'update', await this.getAccessSession(source.filePath).updateRows(source.name, updates, autoBackup));
     }
     const normalized = this.normalizeRowUpdates(source, updates);
-    const backupPath = await this.persistSqliteMutation(source, database => {
+    const backupPath = await this.persistSqliteMutation(source, autoBackup, database => {
       for (const update of normalized) {
         const assignments = update.entries
           .map(([column]) => `${quoteIdentifier(column)} = ?`)
@@ -432,17 +440,18 @@ export class DatabaseBrowserSession {
   }
 
   async deleteRow(tableId: string, rowId: unknown): Promise<DatabaseMutationResult> {
+    const autoBackup = this.autoBackupEnabled;
     if (this.biff8Session) {
-      const result = this.biff8Session.deleteRow(tableId, rowId);
+      const result = this.biff8Session.deleteRow(tableId, rowId, autoBackup);
       this.recordUndo(result, this.biff8Session.filePathForTable(tableId));
       return result;
     }
     const source = await this.getWritableSource(tableId);
     if (source.kind === 'access') {
-      return this.accessMutation(source, 'delete', await this.getAccessSession(source.filePath).deleteRow(source.name, rowId));
+      return this.accessMutation(source, 'delete', await this.getAccessSession(source.filePath).deleteRow(source.name, rowId, autoBackup));
     }
     const normalizedRowId = normalizeRowId(rowId);
-    const backupPath = await this.persistSqliteMutation(source, database => {
+    const backupPath = await this.persistSqliteMutation(source, autoBackup, database => {
       runPreparedStatement(
         database,
         `DELETE FROM ${quoteIdentifier(source.name)} WHERE rowid = ?`,
@@ -464,6 +473,7 @@ export class DatabaseBrowserSession {
     columns: DatabaseSchemaColumnUpdate[]
   ): Promise<DatabaseMutationResult> {
     this.assertAvailable();
+    const autoBackup = this.autoBackupEnabled;
     if (this.biff8Session) {
       const result = this.biff8Session.updateSchema(tableId, columns);
       this.recordUndo(result, this.biff8Session.filePathForTable(tableId));
@@ -481,7 +491,7 @@ export class DatabaseBrowserSession {
     const selectValues = targetColumns.map(column => column.source
       ? quoteIdentifier(column.source.name)
       : 'NULL').join(', ');
-    const backupPath = await this.persistSqliteMutation(source, database => {
+    const backupPath = await this.persistSqliteMutation(source, autoBackup, database => {
       database.exec(`CREATE TABLE ${quoteIdentifier(temporaryTable)} (${targetDefinitions.join(', ')})`);
       if (source.rowCount > 0) {
         database.exec(
@@ -516,6 +526,7 @@ export class DatabaseBrowserSession {
 
   async undoLastMutation(): Promise<DatabaseUndoResult> {
     this.assertAvailable();
+    if (!this.autoBackupEnabled) throw new Error('自动备份已关闭，请开启后再使用数据库撤回');
     const entry = this.undoStack[this.undoStack.length - 1];
     if (!entry) throw new Error('没有可撤回的数据库操作');
     if (!fs.existsSync(entry.filePath)) throw new Error('数据库文件已不存在，无法撤回');
@@ -770,10 +781,11 @@ export class DatabaseBrowserSession {
 
   private async persistSqliteMutation(
     source: TableSource,
+    autoBackup: boolean,
     mutation: (database: SqlDatabase) => void
   ): Promise<string> {
     const database = await this.getActiveSqlite(source.filePath);
-    const backupPath = createDatabaseBackup(source.filePath);
+    const backupPath = autoBackup ? createDatabaseBackup(source.filePath) : '';
     let exported: Uint8Array;
     try {
       database.exec('BEGIN IMMEDIATE');
@@ -787,16 +799,21 @@ export class DatabaseBrowserSession {
 
     if (this.activeSqlite?.database === database) this.activeSqlite = undefined;
     database.close();
+    const target = backupPath ? source.filePath : fs.realpathSync(source.filePath);
     const temporaryPath = path.join(
-      path.dirname(source.filePath),
-      `.${path.basename(source.filePath)}.boo-write-${process.pid}-${Date.now()}.tmp`
+      path.dirname(target),
+      `.${path.basename(target)}.boo-write-${process.pid}-${crypto.randomBytes(8).toString('hex')}.tmp`
     );
     try {
-      fs.writeFileSync(temporaryPath, Buffer.from(exported));
-      fs.copyFileSync(temporaryPath, source.filePath);
+      fs.writeFileSync(temporaryPath, exported, { flag: 'wx', mode: fs.statSync(target).mode & 0o777 });
+      if (backupPath) fs.copyFileSync(temporaryPath, target);
+      else fs.renameSync(temporaryPath, target);
     } catch (error) {
-      try { fs.copyFileSync(backupPath, source.filePath); } catch { /* keep the original write error */ }
-      throw new Error(`数据库写入失败，已尝试恢复备份: ${error instanceof Error ? error.message : String(error)}`);
+      if (backupPath) {
+        try { fs.copyFileSync(backupPath, target); } catch { /* keep the original write error */ }
+      }
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(backupPath ? `数据库写入失败，已尝试恢复备份: ${reason}` : `数据库写入失败: ${reason}`);
     } finally {
       try { if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath); } catch { /* temporary cleanup is best effort */ }
     }
@@ -804,6 +821,11 @@ export class DatabaseBrowserSession {
   }
 
   private recordUndo(result: DatabaseMutationResult, filePath: string, verifiedPostSha256?: string, verifiedBackupSha256?: string): void {
+    if (!result.backupPath) {
+      // Earlier restore points precede this unbacked edit and cannot undo it safely.
+      this.undoStack.length = 0;
+      return;
+    }
     try {
       this.undoStack.push({
         mutation: { ...result },
@@ -857,11 +879,11 @@ export class DatabaseBrowserSession {
   ): Promise<DatabaseMutationResult> {
     const delta = mutation.rowCount - source.rowCount;
     source.rowCount = mutation.rowCount;
+    const result: DatabaseMutationResult = { ...mutation, operation, tableId: source.id };
+    this.recordUndo(result, source.filePath, mutation.postMutationSha256, mutation.preMutationSha256);
     const metadata = (await this.getAccessSession(source.filePath).initialize()).find(table => table.name === source.name);
     if (metadata) { source.editable = metadata.editable; source.editReason = metadata.readonlyReason; }
     this.refreshCatalogSource(source, delta);
-    const result: DatabaseMutationResult = { ...mutation, operation, tableId: source.id };
-    this.recordUndo(result, source.filePath, mutation.postMutationSha256, mutation.preMutationSha256);
     return result;
   }
 

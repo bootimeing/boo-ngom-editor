@@ -512,7 +512,7 @@ function databaseCandidates(envirRoot: string, engine?: EngineId): string[] {
       // Re-read the authoritative source for every prepareFor(). The candidate
       // path participates in fileSetStamp, so changing !Setup (including a
       // same-stat edit) switches or invalidates the cached item database.
-      return [resolveWorkspaceDatabaseSource(serverRoot, 'legacy').path];
+      return [resolveWorkspaceDatabaseSource(serverRoot, 'legacy', engine).path];
     } catch {
       // Invalid/missing configured sources must stay unresolved. Falling back
       // to a sibling backup or a residual cfg_item.xls could draw wrong items.

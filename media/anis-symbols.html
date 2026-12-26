@@ -9,6 +9,8 @@ h3{color:#ff8c00;margin-bottom:4px;font-size:14px}
 .cat{color:#00d4ff;font-size:11px;margin:10px 0 4px}
 .grid{display:flex;flex-wrap:wrap;gap:4px}
 .sym{width:36px;height:36px;font-size:18px;background:#2a2a2a;color:#fff;border:1px solid #444;cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center}
+.sym.sequence{width:auto;min-width:36px;padding:0 10px;font-family:Consolas,'Microsoft YaHei',monospace}
+.sym:focus-visible{outline:2px solid #00d4ff;outline-offset:1px}
 .sym:hover{background:#0e639c;border-color:#00d4ff;transform:scale(1.15);z-index:1}
 .sym.copied{background:#0a6e0a;border-color:#0f0}
 .toast{position:fixed;top:10px;left:50%;transform:translateX(-50%);background:#0a6e0a;color:#fff;padding:6px 16px;border-radius:4px;font-size:12px;z-index:99;pointer-events:none;opacity:0;transition:opacity .2s}
@@ -16,37 +18,82 @@ h3{color:#ff8c00;margin-bottom:4px;font-size:14px}
 </style>
 </head>
 <body>
-<h3>ANIS特殊符号 — 点击复制</h3>
+<h3>特殊符号 · 点击复制</h3>
 <div id="list"></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 <script>
-var cats={
-'方向箭头':'↑↓←→↖↗↘↙⇧⇩⇦⇨↕↔▲▼►◀',
-'图形形状':'○●◎◇◆□■△▲▽▼☆★※〓',
-'数学符号':'±×÷＋－＝≠≈≡≤≥＜＞∑∏∪∩∈∵∴⊥∥∠⊙√∝∞∫∮',
-'数字序号':'①②③④⑤⑥⑦⑧⑨⑩ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ',
-'货币符号':'$£¥€¤',
-'希腊字母':'αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘ',
-'表格线条':'┌┬┐├┼┤└┴┘│─═║',
-'边框线':'╔╦╗╠╬╣╚╩╝║═',
-'特殊字符':'♠♡♢♣♤♥♦♧♨♩♪♫♬♭♮♯℃℉№℡™©®'
-};
-var toast=document.getElementById('toast'),timer=null;
-function showToast(msg){toast.textContent=msg;toast.classList.add('show');if(timer)clearTimeout(timer);timer=setTimeout(function(){toast.classList.remove('show')},1200);}
-function copy(sym,el){
-navigator.clipboard.writeText(sym).then(function(){showToast('已复制: '+sym)}).catch(function(){
-var ta=document.createElement('textarea');ta.value=sym;ta.style.cssText='position:fixed;opacity:0';document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);showToast('已复制: '+sym);
+const vscode = acquireVsCodeApi();
+const categories = [
+  ['组合符号', ['_', '^︵^', '︻$▅▆▇◤', '︻╋████◤', '▄︻┻═┳一']],
+  ['标点与括号', '、。·ˉˇ¨〃々—～‖…‘’“”〔〕〈〉《》「」『』〖〗【】〝〞―‥︰'],
+  ['半角符号', '/\\"<>`,{}~()-$@*&#?!'],
+  ['方向箭头', '→←↑↓↖↗↘↙'],
+  ['图形与方块', '☆★〇○●◎◇◆回□■△▽⊿▲▼◣◤◢◥▁▂▃▄▅▆▇█▉▊▋▌▍▎▏▓▔▕※〓'],
+  ['数学符号', '±＋－×÷∧∨∑∏∪∩∈√⊥∥∠⌒⊙∫∮≡≌≈∽∝≠≮≯≤≥∞∶∵∴∷⊕∟﹢﹣≦≧≒﹤﹥∕∣'],
+  ['序号与罗马数字', 'ⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹ①②③④⑤⑥⑦⑧⑨⑩⒈⒉⒊⒋⒌⒍⒎⒏⒐⒑⒒⒓⒔⒕⒖⒗⒘⒙⒚⒛⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽⑾⑿⒀⒁⒂⒃⒄⒅⒆⒇㈠㈡㈢㈣㈤㈥㈦㈧㈨㈩ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ'],
+  ['线条与边框', '︱︳︴﹏﹋﹌﹊﹍﹎─━│┃┄┅┆┇┈┉┊┋┌┍┎┏┐┑┒┓└┕┖┗┘┙┚┛├┝┞┟┠┡┢┣┤┥┦┧┨┩┪┫┬┭┮┯┰┱┲┳┴┵┶┷┸┹┺┻┼┽┾┿╀╁╂╃╄╅╆╇╈╉╊╋╭╮╰╯═║╒╓╔╕╖╗╘╙╚╛╜╝╞╟╠╡╢╣╤╥╦╧╨╩╪╫╬╱╲╳'],
+  ['竖排标点', '︵︶︹︺︿﹀︽︾﹁﹂﹃﹄︻︼︷︸﹕﹗'],
+  ['常用记号与单位', '♂♀°′″℃℉＄¤￠￡‰§№℡℅㎎㎏㎜㎝㎞㎡㏄㏎㏑㏒㏕〒'],
+  ['全角字符', '！＂＃￥％＆＇（）＊＋，－．／０１２３４５６７８９：；＜＝＞？＠ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ［＼］＾＿｀ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ｛｜｝'],
+  ['平假名', 'ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをん'],
+  ['片假名', 'ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶ'],
+  ['希腊字母', 'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω'],
+  ['西里尔字母', 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя'],
+  ['拼音与注音', 'āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêɑńňɡㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦㄧㄨㄩ'],
+  ['其他符号', '㊣㈱曱甴囍卐灬〆〡〢〣〤〥〦〧〨〩兀'],
+  ['字库专用字符', ''],
+];
+
+const list = document.getElementById('list');
+const toast = document.getElementById('toast');
+const seen = new Set();
+let requestId = 0;
+let pendingButton;
+let toastTimer;
+
+for (const [name, entries] of categories) {
+  const heading = document.createElement('h4');
+  heading.className = 'cat';
+  heading.textContent = name;
+  const grid = document.createElement('div');
+  grid.className = 'grid';
+  for (const symbol of entries) {
+    if (seen.has(symbol)) continue;
+    seen.add(symbol);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'sym';
+    button.classList.toggle('sequence', Array.from(symbol).length > 1);
+    button.dataset.sym = symbol;
+    button.textContent = symbol;
+    const code = name === '字库专用字符' ? ' U+' + symbol.codePointAt(0).toString(16).toUpperCase() : '';
+    button.title = '复制 ' + symbol + code;
+    grid.appendChild(button);
+  }
+  list.append(heading, grid);
+}
+
+list.addEventListener('click', event => {
+  const button = event.target.closest('button[data-sym]');
+  if (!button) return;
+  pendingButton = button;
+  vscode.postMessage({ type: 'copySymbol', requestId: ++requestId, symbol: button.dataset.sym });
 });
-el.classList.add('copied');setTimeout(function(){el.classList.remove('copied')},600);
-}
-var list=document.getElementById('list'),html='';
-for(var k in cats){
-html+='<div class="cat">'+k+'</div><div class="grid">';
-for(var i=0;i<cats[k].length;i++){var s=cats[k][i];html+='<button class="sym" title="点击复制: '+s+'" data-sym="'+s+'">'+s+'</button>'}
-html+='</div>';
-}
-list.innerHTML=html;
-list.addEventListener('click',function(e){var s=e.target.dataset.sym;if(s)copy(s,e.target)});
+
+window.addEventListener('message', event => {
+  const result = event.data;
+  if (result?.type !== 'symbolCopyResult' || result.requestId !== requestId || !pendingButton) return;
+  const button = pendingButton;
+  pendingButton = undefined;
+  if (result.ok) {
+    button.classList.add('copied');
+    setTimeout(() => button.classList.remove('copied'), 600);
+  }
+  toast.textContent = result.ok ? '已复制 ' + button.dataset.sym : '复制失败，请重试';
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 1200);
+});
 </script>
 </body>
 </html>

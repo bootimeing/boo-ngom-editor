@@ -6,6 +6,7 @@ import {
   describeMonsterBodyAppearance,
   loadMonsterDatabaseDetail,
   MonsterPreviewImageAsset,
+  resolveMonsterBodyPreview,
   saveMonsterDatabaseDetailText,
 } from './database-detail';
 import { resolveItemDescriptionMedia } from './item-desc-preview';
@@ -37,6 +38,18 @@ function readDescription(filePath: string): { text: string; encoding: PreservedT
   return fs.existsSync(filePath)
     ? decodeTextFile(fs.readFileSync(filePath))
     : { text: '', encoding: 'gbk' };
+}
+
+export function loadItemDatabaseDescriptions(envirDirectory: string, name: string): { topDesc: string; itemDesc: string } {
+  function read(fileName: string): string {
+    try {
+      return descriptionValue(readDescription(path.join(envirDirectory, fileName)).text, name);
+    } catch (error) {
+      console.warn(`[BOO] 读取物品描述 ${fileName} 失败:`, error instanceof Error ? error.message : String(error));
+      return '';
+    }
+  }
+  return { topDesc: read('ItemDescTopList.txt'), itemDesc: read('ItemDescList.txt') };
 }
 
 function replaceDescription(text: string, name: string, value: string): string {
@@ -86,11 +99,6 @@ export function handleDatabaseDetailMutation(
       const detail = loadMonsterDatabaseDetail(options.envirDirectory, name);
       const preview = buildMonsterIconPreviews(detail.icons, options.resolveImage);
       const body = describeMonsterBodyAppearance(options.envirDirectory, name, fields, options.engine);
-      const bodyAsset = body.source === 'archive' && body.pakName
-        ? options.resolveArchiveImage(body.pakName, body.imageIndex)
-        : body.source === 'will' && body.willIndex !== undefined
-          ? options.resolveImage(body.willIndex, body.imageIndex)
-          : { url: '' };
       options.postMessage({
         type: 'showDatabaseDetail', detailKind: 'monster', name, fields,
         columnLabels: dictionary(msg.columnLabels),
@@ -98,7 +106,7 @@ export function handleDatabaseDetailMutation(
         dropRateText: detail.dropRateText, dropRateFileName: detail.dropRateFileName,
         iconText: detail.iconText, iconFileName: detail.iconFileName,
         monsterIcons: preview.icons, iconConfigTruncated: preview.iconConfigTruncated,
-        monsterBody: { ...body, ...bodyAsset },
+        monsterBody: resolveMonsterBodyPreview(body, options.resolveArchiveImage, options.resolveImage),
         saveResult: { key, ok: true, message: `已保存 ${saved.fileName}` },
       });
     } else {

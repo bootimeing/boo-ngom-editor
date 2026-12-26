@@ -25,6 +25,12 @@ button{color:var(--text)}
 .command-button.primary{border-color:#237e94;background:#176b82;color:#fff}
 .command-button.danger{color:#f3a0a5}
 .command-button:disabled{opacity:.35;cursor:default}
+.backup-toggle{display:inline-flex;align-items:center;flex:none;gap:6px;min-height:31px;padding:0 6px;color:var(--text);white-space:nowrap;cursor:pointer}
+.backup-toggle input{appearance:none;display:inline-flex;align-items:center;width:29px;height:16px;margin:0;padding:2px;border:1px solid #6b7480;border-radius:9px;background:#30353d;cursor:inherit}
+.backup-toggle input::before{content:"";width:10px;height:10px;border-radius:50%;background:#d9dde5}
+.backup-toggle input:checked{justify-content:flex-end;border-color:var(--accent);background:#176b82}
+.backup-toggle input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.backup-toggle input:disabled{opacity:.5;cursor:default}
 .command-icon{width:16px;text-align:center;font-size:16px;line-height:1}
 .readonly-note{min-width:0;margin-left:auto;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .equipment-filters{display:flex;flex:0 0 auto;gap:4px;min-height:40px;padding:5px 10px;overflow-x:auto;border-bottom:1px solid var(--line);background:#1b1e23}
@@ -146,6 +152,10 @@ button{color:var(--text)}
 <section class="actions" aria-label="数据库操作">
   <button class="command-button" id="openDatabaseFile" type="button">打开数据库…</button>
   <button class="command-button" id="reloadDatabaseSource" type="button" title="重新打开当前数据库并丢弃旧撤销历史">重新打开</button>
+  <label class="backup-toggle" title="关闭后，保存数据库时不保留备份，关闭期间保存的修改无法用 Ctrl+Z 撤回。">
+    <input id="autoBackupSwitch" type="checkbox" role="switch" checked disabled> 自动备份
+  </label>
+  <label id="manualPatchPreviewOption" hidden><input id="manualPatchPreview" type="checkbox"> 用当前工作区的客户端补丁预览</label>
   <button class="command-button" id="addDatabaseRow" type="button">新增记录</button>
   <button class="command-button" id="manageFields" type="button" title="管理字段"><span class="command-icon">☷</span>字段管理</button>
   <button class="icon-button" id="refreshPage" type="button" title="重新读取当前表">↻</button>
@@ -268,6 +278,8 @@ var activeRequestId=0;
 var mutationRequestId=0;
 var activeMutationRequestId=0;
 var mutationPending=false;
+var autoBackupEnabled=true;
+var autoBackupUpdating=true;
 var searchTimer=0;
 var matchMode='contains';
 var sortColumn='';
@@ -452,7 +464,7 @@ function findColumn(columns,candidates){
   for(var i=0;i<candidates.length;i++)for(var j=0;j<columns.length;j++)if(String(columns[j]).toLowerCase()===candidates[i])return columns[j];
   return '';
 }
-function getNameColumn(columns){return findColumn(columns,['name','magname','stdname','displayname','物品名称','怪物名称','技能名称'])}
+function getNameColumn(columns){return findColumn(columns,['name','magname','stdname','displayname','monname','itemname','fld_name','fld_monname','fld_itemname','fld_stdname','fld_magname','物品名称','怪物名称','技能名称'])}
 function getColorColumn(columns){return findColumn(columns,['color','颜色','名称颜色'])}
 function getStdModeColumn(columns){return findColumn(columns,['stdmode'])}
 function activeEquipmentFilters(){
@@ -513,6 +525,8 @@ function renderEquipmentFilters(){
 
 function loadCatalog(message){
   closeModals();
+  document.getElementById('manualPatchPreviewOption').hidden=message.manualPatchPreviewAvailable!==true;
+  document.getElementById('manualPatchPreview').checked=false;
   tables=message.tables||[];
   databaseType=message.dbType||'';
   databaseTotal=Number(message.totalCount||0);
@@ -673,6 +687,7 @@ function renderTable(onReady){
       titleFormatter:databaseHeaderFormatter,headerTooltip:fieldDescription(column),
       formatter:column===nameColumn?databaseNameFormatter:'plaintext',
       editor:databaseColumnEditable(column)?'input':false,
+      editable:function(){return databaseGridReadyForEdit()&&databaseColumnEditable(column)},
       headerClick:function(){sortBy(column)}
     };
   });
@@ -705,6 +720,8 @@ function requestVisualDetail(row){
   var fields={};currentColumns.forEach(function(column){fields[column]=row[column]});
   vscode.postMessage({
     type:'showDatabaseDetail',
+    tableId:currentTable.id,
+    previewWithClient:document.getElementById('manualPatchPreview').checked,
     name:formatValue(row[nameColumn]),
     fields:fields,
     tableName:currentTable?currentTable.name:'',
@@ -816,6 +833,7 @@ function setMatchMode(mode){
 }
 function queueSearch(){clearTimeout(searchTimer);searchTimer=setTimeout(function(){pageIndex=0;requestPage()},320)}
 function updateActionState(){
+  document.getElementById('autoBackupSwitch').disabled=mutationPending||autoBackupUpdating;
   document.getElementById('openDatabaseFile').disabled=mutationPending;
   document.getElementById('reloadDatabaseSource').disabled=mutationPending;
   document.getElementById('addDatabaseRow').disabled=!(currentTable&&currentTable.editable&&!mutationPending);
@@ -831,6 +849,10 @@ function databaseColumnEditable(column){
   if(!currentTable||!currentTable.editable)return false;
   if((currentTable.readonlyColumns||[]).indexOf(column)>=0)return false;
   return !/\b(BLOB|BINARY|OLE|COMPLEX|UNSUPPORTED)\b/i.test(String((currentTable.columnTypes||{})[column]||''));
+}
+function databaseGridReadyForEdit(){
+  // A pending save cannot accept another edit, and its page reload will replace the active grid rows.
+  return databaseGrid&&!mutationPending&&!suppressGridEvents&&document.getElementById('table').dataset.ready==='true';
 }
 function accessExactNumberSelection(bounds){
   if(!currentTable||currentTable.kind!=='access'||!bounds)return false;
@@ -896,7 +918,7 @@ function applySelectionIncrement(){
   applyDatabaseGridChanges(result.changes,'递增选区',bounds);
 }
 function startCellEdit(initialValue,cell){
-  if(!currentTable||!currentTable.editable||mutationPending||!databaseGrid)return;
+  if(!currentTable||!currentTable.editable||!databaseGridReadyForEdit())return;
   var target=cell&&typeof cell.getField==='function'?cell:null;
   if(!target){var bounds=selectedGridBounds();target=getGridCell(bounds.top,bounds.left)}
   if(!target)return;
@@ -955,7 +977,7 @@ function beginMutation(text,quiet){
 }
 function sendCreateDatabaseRow(values){
   restoreTableViewport=null;
-  beginMutation('正在备份并新增记录...');
+  beginMutation('正在新增记录...');
   vscode.postMessage({type:'createDatabaseRow',requestId:activeMutationRequestId,tableId:currentTable.id,values:values});
 }
 function sendUpdateDatabaseRow(row,values,knownRollback){
@@ -973,17 +995,21 @@ function sendUpdateDatabaseRows(updates,label,bounds){
 }
 function sendDeleteDatabaseRow(row){
   restoreTableViewport=null;pendingSelectRowId=null;
-  beginMutation('正在备份并删除记录...');
+  beginMutation('正在删除记录...');
   vscode.postMessage({type:'deleteDatabaseRow',requestId:activeMutationRequestId,tableId:currentTable.id,rowId:row.__booRowId});
 }
 function sendUpdateDatabaseSchema(columns){
   restoreTableViewport=null;pendingSelectRowId=null;
-  beginMutation('正在备份并更新字段...');
+  beginMutation('正在更新字段...');
   vscode.postMessage({type:'updateDatabaseSchema',requestId:activeMutationRequestId,tableId:currentTable.id,columns:columns});
 }
 function requestDatabaseUndo(){
   if(!currentTable||mutationPending||activeCellEdit)return;
   if(!document.getElementById('schemaModal').hidden||!document.getElementById('confirmModal').hidden)return;
+  if(!autoBackupEnabled){
+    document.getElementById('status').textContent='自动备份已关闭，无法撤回数据库修改';
+    return;
+  }
   restoreTableViewport=captureGridViewport();restoreRangeBounds=captureGridRange();
   pendingSelectRowId=selectedRow>=0&&currentRows[selectedRow]?currentRows[selectedRow].__booRowId:null;
   beginMutation('正在校验并撤回上一步数据库修改...');
@@ -1267,6 +1293,12 @@ document.getElementById('manageFields').addEventListener('click',openSchemaModal
 document.getElementById('refreshPage').addEventListener('click',requestPage);
 document.getElementById('openDatabaseFile').addEventListener('click',function(){if(!mutationPending)vscode.postMessage({type:'selectDatabaseFile'})});
 document.getElementById('reloadDatabaseSource').addEventListener('click',function(){if(!mutationPending)vscode.postMessage({type:'reloadDatabaseSource'})});
+document.getElementById('autoBackupSwitch').addEventListener('change',function(){
+  autoBackupUpdating=true;
+  updateActionState();
+  vscode.postMessage({type:'setDatabaseAutoBackup',enabled:this.checked});
+});
+document.getElementById('manualPatchPreview').addEventListener('change',function(){if(currentRows[selectedRow])requestVisualDetail(currentRows[selectedRow])});
 document.getElementById('addDatabaseRow').addEventListener('click',addEmptyRow);
 document.getElementById('mdbCreateAccept').addEventListener('click',submitMdbCreate);
 document.getElementById('addField').addEventListener('click',addSchemaField);
@@ -1309,6 +1341,12 @@ document.addEventListener('keydown',function(event){
 window.addEventListener('message',function(event){
   var message=event.data||{};
   if(message.type==='databaseCatalog')loadCatalog(message);
+  else if(message.type==='databaseBackupState'&&typeof message.enabled==='boolean'){
+    autoBackupEnabled=message.enabled;autoBackupUpdating=false;
+    document.getElementById('autoBackupSwitch').checked=autoBackupEnabled;
+    updateActionState();
+    if(message.error)document.getElementById('status').textContent=message.error;
+  }
   else if(message.type==='databasePage')loadPage(message);
   else if(message.type==='databaseMutationResult')loadMutationResult(message);
   else if(message.type==='databaseUndoResult')loadUndoResult(message);

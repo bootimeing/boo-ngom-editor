@@ -51,6 +51,8 @@ function resolveLooksImageReference(
 }
 
 export function findItemLooksValue(fields: Record<string, unknown>): unknown {
-  const key = Object.keys(fields).find(field => field.toLowerCase() === 'looks');
+  const keys = Object.keys(fields);
+  const key = keys.find(field => field.trim().toLowerCase() === 'looks')
+    ?? keys.find(field => field.trim().toLowerCase() === 'fld_looks');
   return key ? fields[key] : undefined;
 }

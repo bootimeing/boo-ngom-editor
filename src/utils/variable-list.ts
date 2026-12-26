@@ -80,6 +80,7 @@ export interface VariableListSnapshot {
 }
 export interface VariableListDocument { filePath: string; text: string }
 export interface VariableListOptions {
+  allowFile?: (file: string) => boolean;
   engine?: () => EngineId;
   nestedOptions?: (file: string) => NestedVariableAnalysisOptions;
   systemField?: (upperName: string, subscript?: string) => boolean;
@@ -313,6 +314,10 @@ export class VariableListScanner {
       }
     }
     for (const root of roots) {
+      if (this.options.allowFile && !this.options.allowFile(root)) {
+        errors.push(root + ' 超出本次扫描范围');
+        continue;
+      }
       if (!isVariableListFile(root)) { await walk(root); continue; }
       try {
         if ((await fs.promises.lstat(root)).isFile()) files.set(variableListPathKey(root), root);
@@ -323,6 +328,7 @@ export class VariableListScanner {
     const open = new Map<string, VariableListDocument>();
     for (const document of documents) {
       if (!isVariableListFile(document.filePath) || !roots.some(root => inside(document.filePath, root))) continue;
+      if (this.options.allowFile && !this.options.allowFile(document.filePath)) continue;
       const key = variableListPathKey(document.filePath);
       open.set(key, document);
       files.set(key, path.resolve(document.filePath));

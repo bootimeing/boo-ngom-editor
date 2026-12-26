@@ -29,7 +29,11 @@ const INDICATORS: Indicator[] = [
 ];
 
 export function detectEngineDetails(wsRoot: string): EngineDetectionResult {
-  const root = resolveEngineRoot(wsRoot);
+  return detectServerEngine(resolveEngineRoot(wsRoot));
+}
+
+/** Inspect this server only. The caller has already selected its Envir. */
+export function detectServerEngine(root: string): EngineDetectionResult {
   const result: EngineDetectionResult = {
     engine: null,
     scores: Object.fromEntries(ENGINE_IDS.map(engine => [engine, 0])) as Record<EngineId, number>,

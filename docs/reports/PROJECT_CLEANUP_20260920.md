@@ -4,7 +4,7 @@
 
 ## 整理范围
 
-- 新增 [开发与目录约定](../../CONTRIBUTING.md) 和 [测试说明](../../tests/README.md)，补齐文档与工具导航。
+- 新增 [开发与目录约定](../../CONTRIBUTING.md) 和 [测试说明](https://github.com/bootimeing/boo-ngom-editor/blob/34f3db9d189eced0ee848bdd6182ba669788d411/tests/README.md)，补齐文档与工具导航。
 - 更新 CHANGELOG，保留 README 已采用的功能分类；版本增量由独立 CHANGELOG 维护，相应更新文档结构测试。
 - 将根项目报告标为 2026-09-05 历史快照，避免旧统计被误读为当前状态。
 - 81 份未跟踪的本地过程报告、175 项历史 artifact 和 2 个本地测试缓存目录迁入工作区外的可恢复归档。归档保留 `docs/` 与 `artifacts/` 相对结构、已有公共文档副本、迁移清单和整理前 tracked diff；没有永久删除历史材料。

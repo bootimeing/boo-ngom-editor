@@ -82,6 +82,7 @@ var _descriptionSavePending={};
 var _descriptionSaveStatus={};
 try{ _detail=vscode.getState()||{}; }catch(e){}
 if(_detail&&_detail.name) renderDetail();
+window.addEventListener('pagehide',stopDescriptionAnimations);
 
 window.addEventListener("message",function(e){
   try{
@@ -91,8 +92,11 @@ window.addEventListener("message",function(e){
       if(preserveVisuals&&(!e.data.fields||Object.keys(e.data.fields).length===0)) e.data.fields=_detail.fields||{};
       if(preserveVisuals&&(!e.data.columnLabels||Object.keys(e.data.columnLabels).length===0)) e.data.columnLabels=_detail.columnLabels||{};
       if(preserveVisuals&&(!e.data.columnDescriptions||Object.keys(e.data.columnDescriptions).length===0)) e.data.columnDescriptions=_detail.columnDescriptions||{};
-      if(preserveVisuals&&(!e.data.images||Object.keys(e.data.images).length===0)) e.data.images=_detail.images||{};
-      if(preserveVisuals&&(!e.data.animatedImages||Object.keys(e.data.animatedImages).length===0)) e.data.animatedImages=_detail.animatedImages||{};
+      if(preserveVisuals){
+        e.data.images={..._detail.images,...e.data.images};
+        e.data.animatedImages={..._detail.animatedImages,...e.data.animatedImages};
+        if(e.data.canLookupDrops===undefined)e.data.canLookupDrops=_detail.canLookupDrops;
+      }
       if(preserveVisuals&&!e.data.itemImage) e.data.itemImage=_detail.itemImage||'';
       if(preserveVisuals&&!e.data.itemImageLabel) e.data.itemImageLabel=_detail.itemImageLabel||'';
       if(preserveVisuals){
@@ -116,11 +120,13 @@ window.addEventListener("message",function(e){
     }
     if(e.data.type==="clearDatabaseDetail"){
       stopIconAnimations();
+      stopDescriptionAnimations();
       _descriptionSavePending={};_descriptionSaveStatus={};
       _detail={detailKind:e.data.detailKind||'other'};vscode.setState(_detail);renderEmpty(_detail.detailKind);
       return;
     }
     if(e.data.type==="showTableHeader"){
+      stopDescriptionAnimations();
       if(!e.data.columns||e.data.columns.length===0){
         document.getElementById("content").innerHTML='<div class="empty">点击数据库记录查看详情</div>';
         return;
@@ -140,7 +146,7 @@ function renderEmpty(detailKind){
 function fz(key,detailKind){
   var protocolLabels=_detail&&_detail.columnLabels;
   if(protocolLabels&&protocolLabels[key])return String(protocolLabels[key]);
-  var lo=key.toLowerCase();
+  var lo=key.toLowerCase().replace(/^fld_/,'');
   var common={idx:'编号',sid:'怪物代号',name:'名称',m_id:'内部编号'};
   var item={
     idx:'编号',name:'名字',stdmode:'类型',shape:'外观',weight:'重量',anicount:'触发id',
@@ -211,8 +217,17 @@ function renderDetail(){
   try{
   stopDescriptionAnimations();
   var d=_detail||{},detailKind=d.detailKind||'item',h='<div class="item-name">'+escapeHtml(d.name||'')+'</div>';
+  if(detailKind==='item'&&d.fieldsOnly!==true&&d.canLookupDrops===true){
+    h+='<button type="button" class="description-save" data-action="lookup-item-drops">掉落来源</button>';
+  }
   h+=buildPropTable(d,detailKind);
-  if(d.fieldsOnly===true){document.getElementById('content').innerHTML=h;return}
+  if(d.fieldsOnly===true){
+    var showBody=d.patchPreview===true&&detailKind==='monster';
+    if(showBody)h+=buildMonsterSections(d);
+    document.getElementById('content').innerHTML=h;
+    if(showBody)startMonsterComposite();
+    return;
+  }
   if(detailKind==='item'){
     if(d.topDesc!=null)h+=buildEditSection('顶部备注','topDesc');
     if(d.itemDesc!=null)h+=buildEditSection('备注','itemDesc');
@@ -255,16 +270,18 @@ function buildPropTable(d,detailKind){
     23:{ac:'攻击速度+',ac2:'中毒躲避',mac:'攻击速度-',mac2:'中毒恢复'},
     24:{ac:'无用',ac2:'准确',mac:'无用',mac2:'敏捷'}
   };
-  var hasLooks=Object.keys(fields).some(function(key){return key.toLowerCase()==='looks'});
+  var hasLooks=Object.keys(fields).some(function(key){return /^(fld_)?looks$/i.test(key)});
   var sectionTitle=detailKind==='monster'?'怪物属性':detailKind==='skill'?'技能属性':'物品属性';
   if(detailKind==='other')sectionTitle='数据属性';
   var h='<h4>'+sectionTitle+'</h4>';
-  if(d.fieldsOnly!==true&&detailKind==='item'&&(hasLooks||d.itemImageLabel)){
+  if((d.fieldsOnly!==true||d.patchPreview===true)&&detailKind==='item'&&(hasLooks||d.itemImageLabel)){
     h+='<div class="item-material">';
     h+='<div class="item-material-preview">';
     if(d.itemImage) h+='<img src="'+escapeHtml(d.itemImage)+'" alt="物品素材" title="'+escapeHtml(d.itemImageLabel||'物品素材')+'">';
-    else h+='<span class="item-material-missing">未缓存</span>';
-    h+='</div><div class="item-material-meta"><div style="color:#d8a449;margin-bottom:3px">物品素材</div>'+escapeHtml(d.itemImageLabel||'未找到对应补丁素材')+'</div></div>';
+    else h+='<span class="item-material-missing">未找到已缓存素材</span>';
+    h+='</div><div class="item-material-meta"><div style="color:#d8a449;margin-bottom:3px">物品素材</div>'+escapeHtml(d.itemImageLabel||'没有有效的 Looks 编号');
+    if(d.itemImageLabel&&!d.itemImage)h+='<br>请核对客户端，并在补丁管理中读取对应素材包。';
+    h+='</div></div>';
   }
   h+='<table class=prop-table>';
   var ks=Object.keys(fields);
@@ -279,8 +296,8 @@ function buildPropTable(d,detailKind){
 }
 
 function buildMonsterSections(d){
-  var body=d.monsterBody||{},icons=Array.isArray(d.monsterIcons)?d.monsterIcons:[];
-  var h='<h4>怪物样子与顶戴</h4>';
+  var body=d.monsterBody||{},icons=d.fieldsOnly!==true&&Array.isArray(d.monsterIcons)?d.monsterIcons:[];
+  var h=d.fieldsOnly===true?'<h4>怪物样子</h4>':'<h4>怪物样子与顶戴</h4>';
   h+='<div class="monster-composite-viewport"><div class="monster-composite-stage">';
   h+='<div class="monster-origin-cell" title="48×32 地图格"></div><div class="monster-origin-marker" title="游戏绘制原点"></div>';
   if(body.url)h+='<img id="monster_body" class="monster-body-image" src="'+escapeHtml(body.url)+'" style="display:none" alt="怪物样子">';
@@ -289,13 +306,14 @@ function buildMonsterSections(d){
     h+='<img id="monster_icon_'+i+'" class="monster-icon-image'+(Number(icon.effect)===1?' effect':'')+'" style="display:none" alt="顶戴素材">';
   }
   if(!body.url&&!icons.some(function(icon){return Array.isArray(icon.frames)&&icon.frames.some(function(url){return !!url})})){
-    h+='<div class="item-material-missing" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:4">素材未缓存</div>';
+    h+='<div class="item-material-missing" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:4">'+escapeHtml(body.warning||'未找到对应图片，请检查补丁管理中的客户端和素材索引。')+'</div>';
   }
   h+='<div class="monster-name-label">'+escapeHtml(d.name||'')+'</div>';
   h+='</div></div>';
   h+='<div class="monster-body-meta"><strong>怪物本体</strong> '+escapeHtml(body.label||body.warning||'未找到对应怪物素材');
   if(body.configFileName)h+='<br><strong>配置</strong> '+escapeHtml(body.configFileName);
   h+='</div>';
+  if(d.fieldsOnly===true)return h;
   if(icons.length)h+='<div class="monster-icon-list">';
   for(var i=0;i<icons.length;i++){
     var icon=icons[i]||{};
@@ -564,7 +582,7 @@ function startIconAnimations(){
 }
 
 function p(t,imgs){
-  if(!t)return""; t=t.replace(/&/g,"&amp;");
+  if(!t)return"";
   var lines=t.split(String.fromCharCode(92)), out="";
   for(var i=0;i<lines.length;i++){
     if(i>0)out+="<br>"; var ln=lines[i];
@@ -608,9 +626,9 @@ function p(t,imgs){
       while(pos<txt.length){
         if(txt[pos]==="{"&&txt.indexOf("|",pos)>pos&&txt.indexOf("}",pos)>pos){
           var bar=txt.indexOf("|",pos), end2=txt.indexOf("}",bar);
-          seg+='<span style=color:'+gc(parseInt(txt.substring(bar+1,end2)))+'>'+txt.substring(pos+1,bar)+'</span>';
+          seg+='<span style=color:'+gc(parseInt(txt.substring(bar+1,end2)))+'>'+escapeHtml(txt.substring(pos+1,bar))+'</span>';
           pos=end2+1;
-        }else{ seg+=txt[pos]==="<"?"&lt;":txt[pos]; pos++; }
+        }else{ seg+=escapeHtml(txt[pos]); pos++; }
       }
       if(seg) result+='<span style=color:'+clr+'>'+seg+'</span>';
     }
@@ -704,6 +722,9 @@ document.addEventListener('click',function(event){
   var target=event.target,button=target&&target.closest?target.closest('button[data-action]'):null;
   if(!button||button.disabled)return;
   var key=button.getAttribute('data-key');
+  if(button.getAttribute('data-action')==='lookup-item-drops'&&_detail.canLookupDrops===true&&_detail.fieldsOnly!==true){
+    vscode.postMessage({type:'lookupItemDropSources', name:_detail.name});
+  }
   if(button.getAttribute('data-action')==='save-description'&&(key==='topDesc'||key==='itemDesc'))saveDesc(key);
   if(button.getAttribute('data-action')==='save-monster-detail'&&(key==='dropRateText'||key==='iconText'))saveMonsterDetail(key);
 });

@@ -9,6 +9,8 @@ import { activateAssistant, deactivateAssistant } from './assistant';
 import {
   clearArchiveResourceContext,
   postToSidebar,
+  canSaveSidebarDetail,
+  currentItemDropTarget,
   replaySidebarMessage,
   resolveCachedPatchPakImageAsset,
   resolvePakImageAsset,
@@ -18,6 +20,7 @@ import {
   setSidebarView,
 } from "./utils/sidebar-bridge";
 import { handleDatabaseDetailMutation } from './utils/database-detail-actions';
+import { showItemDropSources } from './commands/item-drop-sources';
 import { resolveEngineRoot } from './utils/engine-detect';
 import { variableListScanRoots } from './utils/variable-list';
 import { EngineId, WebviewMessage } from './types';
@@ -129,6 +132,8 @@ interface QuickImportAssetData {
 interface QuickImportData extends QuickImportAssetData {
   bg?: QuickImportAssetData;
   fill?: QuickImportAssetData;
+  options?: Partial<Record<'frameCount' | 'interval' | 'minimum' | 'maximum' | 'value' |
+    'direction' | 'color' | 'textX' | 'textY' | 'text' | 'tip' | 'script', string | number>>;
   offsetX?: number;
   offsetY?: number;
 }
@@ -255,7 +260,11 @@ export async function activate(context: vscode.ExtensionContext) {
       resolveWebviewView(webviewView: vscode.WebviewView) {
         webviewView.webview.options = { enableScripts: true };
         setSidebarView(webviewView);
-        webviewView.onDidDispose(() => setSidebarView(undefined));
+        let lookupGeneration = 0;
+        webviewView.onDidDispose(() => {
+          lookupGeneration++;
+          setSidebarView(undefined);
+        });
         const htmlPath = path.join(extensionContext.extensionPath, "media", "sidebar-detail.html");
         webviewView.webview.html = secureWebviewHtml(
           webviewView.webview,
@@ -267,6 +276,15 @@ export async function activate(context: vscode.ExtensionContext) {
             replaySidebarMessage();
             return;
           }
+          if (msg.type === 'lookupItemDropSources') {
+            const target = currentItemDropTarget(msg.name);
+            if (target) {
+              const generation = ++lookupGeneration;
+              await showItemDropSources(target, () => generation === lookupGeneration && currentItemDropTarget(msg.name) === target);
+            }
+            return;
+          }
+          if (!canSaveSidebarDetail(msg)) return;
           const wsRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
           handleDatabaseDetailMutation(msg, {
             envirDirectory: wsRoot ? path.join(resolveEngineRoot(wsRoot), 'Mir200', 'Envir') : undefined,
@@ -518,7 +536,8 @@ class ToolsViewProvider implements vscode.WebviewViewProvider {
       { cmd: 'boo.analyzeVariables', label: '变量统计', desc: '扫描全工作区 .txt，按类别统计所有变量使用次数', icon: '📈' },
       { cmd: 'boo.openScriptSync', label: '脚本同步', desc: '选择文件或文件夹，同步替换到其他区', icon: '⇄' },
       { cmd: 'boo.openMapViewer', label: '地图查看器', desc: '预览 Mir200\\Map 目录下的 .map 地图文件', icon: '🗺️' },
-      { cmd: 'boo.showAnisSymbols', label: 'ANIS特殊符号', desc: '点击复制常用特殊符号到剪贴板', icon: '🔣' },
+      { cmd: 'boo.showAnisSymbols', label: '特殊符号', desc: '点击复制引擎符号和组合到剪贴板', icon: '🔣' },
+      { cmd: 'boo.showOfficialSkillAssets', label: '官方技能素材位置', desc: '查阅 GOM、GEE 技能图标与特效索引', icon: '📖' },
       { cmd: 'boo.toUpperCaseAll', label: '所有脚本转大写', desc: '将Envir目录下所有脚本小写英文批量转大写', icon: '🔤' },
       { cmd: 'boo.openCompletionEditor', label: '代码补全编辑器', desc: '查看和自定义修改所有命令/变量/函数的补全数据', icon: '📋' },
       { cmd: 'boo.openColorSettings', label: '语法颜色设置', desc: '可视化调色板，修改语法着色颜色', icon: '🎨' },
@@ -710,11 +729,45 @@ function createEditorPanel(context: vscode.ExtensionContext) {
             vscode.window.showWarningMessage(`当前没有已打开的 ${archiveLabel}`);
             break;
           }
-          await loadPakFiles(currentPanel!, context, pakPaths, true);
+          await loadPakFiles(currentPanel!, context, pakPaths, 'reload');
         } catch (error) {
           vscode.window.showErrorMessage(`重新读取 ${archiveLabel} 失败: ` + (error instanceof Error ? error.message : String(error)));
         } finally {
           currentPanel?.webview.postMessage({ type: 'reloadAssetsState', loading: false });
+        }
+        break;
+      }
+      case 'rebuildArchiveIndex': {
+        const engine = loadedPakEngine;
+        const version = archiveOperationVersion;
+        const choices = [...loadedPakResults.values()].map(item => ({
+          label: item.pakName,
+          description: `WIL ${item.willIdx}`,
+          detail: item.pakPath,
+          item,
+        }));
+        if (!choices.length) {
+          void vscode.window.showWarningMessage('请先打开需要重建索引的资源包');
+          break;
+        }
+        const selected = choices.length === 1 ? choices[0] : await vscode.window.showQuickPick(choices, {
+          title: '从源文件重建索引',
+          placeHolder: '仅重建所选资源包，保留其他已打开的资源包',
+          matchOnDetail: true,
+        });
+        if (!selected || !isCurrentArchiveOperation(engine, version, editorPanel)) break;
+        const target = selected.item;
+        if (loadedPakResults.get(normalizePakPath(target.pakPath)) !== target) break;
+        const started = Date.now();
+        void editorPanel.webview.postMessage({ type: 'reloadAssetsState', loading: true, rebuilding: true });
+        try {
+          await loadPakFiles(editorPanel, context, [target.pakPath], 'rebuild');
+        } catch (error) {
+          if (currentPanel === editorPanel && loadedPakEngine === engine) {
+            void vscode.window.showErrorMessage(`${target.pakName} 从源文件重建索引失败（${Date.now() - started} 毫秒） ` + (error instanceof Error ? error.message : String(error)));
+          }
+        } finally {
+          if (currentPanel === editorPanel) void editorPanel.webview.postMessage({ type: 'reloadAssetsState', loading: false });
         }
         break;
       }
@@ -1229,8 +1282,13 @@ async function loadPakFiles(
   panel: vscode.WebviewPanel,
   context: vscode.ExtensionContext,
   pakPaths: string[],
-  forceRefresh = false
+  action: 'open' | 'reload' | 'rebuild' = 'open'
 ) {
+  // Rebuild exactly the opened source, never a same-name file under another client root.
+  const rebuilding = action === 'rebuild';
+  const started = Date.now();
+  const forceRefresh = action !== 'open';
+  if (rebuilding && pakPaths.length !== 1) return;
   const operationEngine = loadedPakEngine;
   const operationVersion = ++archiveOperationVersion;
   const definition = getEngineDefinition(operationEngine);
@@ -1239,7 +1297,7 @@ async function loadPakFiles(
   const configuredPreviewMode = archivePreviewMode();
   const clientLayout = getClientResourceLayoutForEngine(context, operationEngine);
   const patchResourceRoots = clientLayout?.dataRoots || [];
-  const managedArchivePaths = clientLayout
+  const managedArchivePaths = clientLayout && !rebuilding
     ? await scanClientArchiveFiles(clientLayout.dataRoots, uiEditorArchiveExtensions(operationEngine))
     : [];
   const preferredManagedPaths = new Map(
@@ -1280,10 +1338,10 @@ async function loadPakFiles(
       skipped.push(path.basename(pakPath));
       continue;
     }
-    const storageMode = isPairedArchiveExtension(extension)
+    const storageMode = rebuilding || isPairedArchiveExtension(extension)
       ? 'direct'
       : configuredPreviewMode;
-    const cachedPatchPak = findCachedPatchPakByPath(
+    const cachedPatchPak = rebuilding ? undefined : findCachedPatchPakByPath(
       patchCacheRoot,
       pakPath,
       patchResourceRoots,
@@ -1311,7 +1369,7 @@ async function loadPakFiles(
       password === undefined ||
       !isCurrentArchiveOperation(operationEngine, operationVersion, panel)
     ) return;
-    const legacyFallback = storageMode === 'direct' && !isPairedArchiveExtension(extension)
+    const legacyFallback = !rebuilding && storageMode === 'direct' && !isPairedArchiveExtension(extension)
       ? findCachedPatchPakByPath(
           patchCacheRoot,
           pakPath,
@@ -1333,6 +1391,7 @@ async function loadPakFiles(
   if (!isCurrentArchiveOperation(operationEngine, operationVersion, panel)) return;
   if (skipped.length > 0) {
     vscode.window.showWarningMessage(`服务端未调用此 ${archiveLabel}，已跳过: ${skipped.join('、')}`);
+    if (rebuilding) return;
   }
   if (resolved.length === 0 && decodedFromPatchCache.length === 0) {
     await context.workspaceState.update(openedPakPathsStateKey(operationEngine), []);
@@ -1349,7 +1408,7 @@ async function loadPakFiles(
     ? []
     : await vscode.window.withProgress({
       location: vscode.ProgressLocation.Notification,
-      title: `BOO 正在读取 ${archiveLabel}`,
+      title: rebuilding ? 'BOO 正在从源文件重建索引' : `BOO 正在读取 ${archiveLabel}`,
       cancellable: false,
     }, async progress => {
       const results = [];
@@ -1371,6 +1430,7 @@ async function loadPakFiles(
                 onProgress: (_completed, _total, label) => progress.report({ message: label }),
               });
             } catch (error) {
+              if (rebuilding) throw error;
               if (isPairedArchiveExtension(item.extension)) {
                 throw new Error(`${path.basename(item.pakPath)}: ${error instanceof Error ? error.message : String(error)}`);
               }
@@ -1443,6 +1503,23 @@ async function loadPakFiles(
     invalidatePatchCacheIndex();
   }
 
+  if (rebuilding) {
+    const replacement = freshlyDecoded[0];
+    const key = normalizePakPath(pakPaths[0]);
+    if (!loadedPakResults.has(key)) return;
+    if (!replacement || replacement.storageMode !== 'direct' || normalizePakPath(replacement.pakPath) !== key) {
+      throw new Error('未能从所选源文件生成新索引');
+    }
+    // Overwriting the existing key keeps the other packages, order and history intact.
+    loadedPakResults.set(key, replacement);
+    setLoadedPakAssets([...loadedPakResults.values()].flatMap(item => item.assets));
+    resourceRootsSet.add(replacement.cacheDir);
+    panel.webview.options = { enableScripts: true, localResourceRoots: webviewResourceRoots(resourceRootsSet) };
+    postLoadedPakAssets(panel);
+    vscode.window.setStatusBarMessage(`已从源文件重建索引 ${replacement.pakName} · ${Date.now() - started} 毫秒`, 5000);
+    return;
+  }
+
   const nextResults = new Map(decoded.map(item => [normalizePakPath(item.pakPath), item]));
   await context.workspaceState.update(
     openedPakPathsStateKey(operationEngine),
@@ -1466,7 +1543,7 @@ async function loadPakFiles(
   const firstFolder = path.dirname(decoded[0].pakPath);
   setPakFolder(firstFolder);
   const totalCount = [...loadedPakResults.values()].reduce((sum, item) => sum + item.assets.length, 0);
-  vscode.window.setStatusBarMessage(`已读取 ${loadedPakResults.size} 个 ${archiveLabel}，共 ${totalCount} 张图片`, 5000);
+  vscode.window.setStatusBarMessage(`已读取 ${loadedPakResults.size} 个 ${archiveLabel}，共 ${totalCount} 张图片 · 缓存 ${decodedFromPatchCache.length} 个，读取器 ${freshlyDecoded.length} 个 · ${Date.now() - started} 毫秒`, 5000);
 }
 
 function postLoadedPakAssets(panel: vscode.WebviewPanel) {
@@ -1480,6 +1557,11 @@ function postLoadedPakAssets(panel: vscode.WebviewPanel) {
       return resourceUri ? panel.webview.asWebviewUri(resourceUri).toString() : '';
     },
   });
+  // A forced rebuild can keep the same archiveId and source timestamp.
+  // Give the Webview a fresh image URL only for the changed generation.
+  for (const segment of assetCatalog.segments) {
+    if (segment.kind === 'direct') segment.urlTemplate += '?generation=' + segment.indexGeneration;
+  }
   const pakList = decoded
     .map(item => ({ name: item.pakName, willIdx: item.willIdx }))
     .sort((left, right) => left.willIdx - right.willIdx);

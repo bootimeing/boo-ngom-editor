@@ -78,6 +78,7 @@ export interface LanguageIndex {
   unsupportedVariableByName: Map<string, VariableEntry>;
   triggers: TriggerEntry[];
   triggerByName: Map<string, TriggerEntry>;
+  triggersByEngine: ReadonlyMap<EngineId, ReadonlyMap<string, TriggerEntry>>;
   unsupportedTriggerByName: Map<string, TriggerEntry>;
   constants: ConstantEntry[];
   constantByName: Map<string, ConstantEntry>;
@@ -539,10 +540,13 @@ export function buildLanguageIndex(
   }
   const triggers = activeTriggers(commandsData, engine, customData);
   const triggerByName = triggerNameMap(triggers);
+  const triggersByEngine = new Map([[engine, triggerByName]]);
   const unsupportedTriggerByName = new Map<string, TriggerEntry>();
   for (const candidate of ENGINE_IDS) {
     if (candidate === engine) continue;
-    for (const [name, trigger] of triggerNameMap(activeTriggers(commandsData, candidate, customData))) {
+    const candidateTriggers = triggerNameMap(activeTriggers(commandsData, candidate, customData));
+    triggersByEngine.set(candidate, candidateTriggers);
+    for (const [name, trigger] of candidateTriggers) {
       if (!triggerByName.has(name)) addUnsupportedEntry(unsupportedTriggerByName, name, trigger);
     }
   }
@@ -579,6 +583,7 @@ export function buildLanguageIndex(
     unsupportedVariableByName,
     triggers,
     triggerByName,
+    triggersByEngine,
     unsupportedTriggerByName,
     constants,
     constantByName,

@@ -30,6 +30,7 @@ export interface MonsterDatabaseDetail {
 
 export interface MonsterPreviewImageAsset {
   url: string;
+  archiveName?: string;
   blank?: boolean;
   width?: number;
   height?: number;
@@ -211,14 +212,15 @@ function finitePositive(value: unknown): number | undefined {
 }
 
 export function describeMonsterBodyAppearance(
-  envirDirectory: string,
+  envirDirectory: string | undefined,
   monsterName: unknown,
   fields: Record<string, unknown>,
   engine: EngineId
 ): MonsterBodyAppearance {
-  const race = readFieldNumber(fields, ['race']);
-  const appr = readFieldNumber(fields, ['appr', 'raceimg']);
+  const race = readFieldNumber(fields, ['race', 'fld_race']);
+  const appr = readFieldNumber(fields, ['appr', 'fld_appr', 'raceimg', 'fld_raceimg']);
   if (race === 156) {
+    if (!envirDirectory) return missingMonsterBody('请关联此怪物所属服务端的 Envir 目录以读取 SmartMonster 配置');
     return describeSmartMonsterAppearance(envirDirectory, monsterName, engine);
   }
   const representative = resolveMonsterRepresentativeAsset(appr);
@@ -236,6 +238,22 @@ export function describeMonsterBodyAppearance(
     configFileName: '',
     warning: '',
   };
+}
+
+export function resolveMonsterBodyPreview(
+  body: MonsterBodyAppearance,
+  resolveArchiveImage: (archiveName: string, imageIndex: number) => MonsterPreviewImageAsset,
+  resolveImage: (willIndex: number, imageIndex: number) => MonsterPreviewImageAsset
+): MonsterBodyAppearance & MonsterPreviewImageAsset {
+  if (body.source === 'archive' && body.pakName) {
+    const asset = resolveArchiveImage(body.pakName, body.imageIndex);
+    const label = `${asset.archiveName || body.pakName} / ${String(body.imageIndex).padStart(6, '0')}`;
+    return { ...body, ...asset, label };
+  }
+  if (body.source === 'will' && body.willIndex !== undefined) {
+    return { ...body, ...resolveImage(body.willIndex, body.imageIndex) };
+  }
+  return { ...body, url: '' };
 }
 
 export function saveMonsterDatabaseDetailText(
@@ -357,6 +375,7 @@ function readFieldNumber(fields: Record<string, unknown>, aliases: string[]): nu
     const normalizedAlias = alias.trim().toLowerCase();
     for (const [key, rawValue] of entries) {
       if (key.trim().toLowerCase() !== normalizedAlias) continue;
+      if (typeof rawValue !== 'number' && !(typeof rawValue === 'string' && rawValue.trim())) continue;
       const value = Number(rawValue);
       if (Number.isFinite(value) && Number.isInteger(value)) return value;
     }

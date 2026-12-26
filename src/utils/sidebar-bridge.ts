@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { readFileGBK } from './text';
 import { WebviewMessage } from '../types';
+import type { ItemDropTarget } from './item-drop-sources';
 import {
   buildPakImageIndex,
   getPakImagePath,
@@ -40,6 +41,8 @@ let _loadedPakResourceRoots: string[] = [];
 let _cachedPatchResourceRoots: string[] = [];
 const _cachedPatchAssetTables = new Map<string, CachedPatchAssetTable>();
 let _lastSidebarMessage: WebviewMessage | undefined;
+let editableDetail: { name: unknown; kind: unknown } | undefined;
+let itemDropTarget: ItemDropTarget | undefined;
 
 interface SidebarPakImageAsset extends PakImageIndexAsset {
   archiveId?: string;
@@ -52,6 +55,7 @@ interface SidebarPakImageAsset extends PakImageIndexAsset {
 
 export interface ResolvedSidebarImageAsset {
   url: string;
+  archiveName?: string;
   width?: number;
   height?: number;
   offsetX?: number;
@@ -106,9 +110,31 @@ export function clearArchiveResourceContext() {
   applySidebarResourceRoots();
 }
 
-export function postToSidebar(data: WebviewMessage) {
+export function postToSidebar(data: WebviewMessage, dropScope?: Omit<ItemDropTarget, 'itemName'>) {
+  if (data.type === 'showDatabaseDetail') {
+    editableDetail = data.fieldsOnly === true ? undefined : { name: data.name, kind: data.detailKind };
+    if (editableDetail?.kind === 'item' && typeof data.name === 'string' && data.name.trim()) {
+      if (dropScope) itemDropTarget = { ...dropScope, itemName: data.name };
+      else if (!data.preserveSelectionVisuals || itemDropTarget?.itemName !== data.name) itemDropTarget = undefined;
+      if (itemDropTarget) data = { ...data, canLookupDrops: true };
+    } else itemDropTarget = undefined;
+  } else if (data.type === 'clearDatabaseDetail') {
+    editableDetail = undefined;
+    itemDropTarget = undefined;
+  } else if (data.type === 'showTableHeader') {
+    itemDropTarget = undefined;
+  }
   _lastSidebarMessage = data;
   if (_sidebarView) { _sidebarView.webview.postMessage(data); }
+}
+
+export function currentItemDropTarget(name: unknown): ItemDropTarget | undefined {
+  return itemDropTarget?.itemName === name ? itemDropTarget : undefined;
+}
+
+export function canSaveSidebarDetail(message: WebviewMessage): boolean {
+  const kind = message.type === 'saveItemDesc' ? 'item' : message.type === 'saveMonsterDetail' ? 'monster' : undefined;
+  return Boolean(kind && editableDetail && editableDetail.kind === kind && editableDetail.name === message.name);
 }
 
 export function replaySidebarMessage() {
@@ -285,7 +311,10 @@ export function resolveCachedPatchPakImageAsset(
   }
   applySidebarResourceRoots();
   const url = _sidebarView.webview.asWebviewUri(cachedPatchImageUri(match)).toString();
-  return resolvedImageAsset(url, cachedPatchImageMetadata(match.pak, match.imageIndex));
+  return {
+    ...resolvedImageAsset(url, cachedPatchImageMetadata(match.pak, match.imageIndex)),
+    archiveName: path.basename(match.pak.pakPath),
+  };
 }
 
 function cachedPatchImageMetadata(

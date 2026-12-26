@@ -63,7 +63,7 @@ PNG 序列摘要继续与此前基线一致：
 - TypeScript 编译、JS 语法检查和 `git diff --check` 通过；Lint 0 错误、27 个既有警告；`test:layout` 三项通过。布局中的包依赖测试是源码清单门禁，未生成新 VSIX。
 - [最终五包全槽像素报告](../../artifacts/pak-read-integrity-20260925/real-pixels-final.json)。
 - [最终五包结构报告及当前 reader SHA-256](../../artifacts/pak-read-integrity-20260925/real-structures-final.json)。
-- [实际 Worker 与资源失败回归](../../tests/archive-rejected-slots.test.js)。
+- [实际 Worker 与资源失败回归](https://github.com/bootimeing/boo-ngom-editor/blob/34f3db9d189eced0ee848bdd6182ba669788d411/tests/archive-rejected-slots.test.js)。
 
 首次新增三个负向用例均按预期暴露旧问题。过程中另发现旧 Provider 测试 mock 缺 `Uri.from`、静态测试依赖旧源码字面串，以及端点失败槽被当缓存不完整；前两项修测试适配，后一项补生产门禁并以 JPK 回归确认。没有通过放宽错误图像断言消除失败。
 

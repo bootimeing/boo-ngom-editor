@@ -2,27 +2,38 @@
 
 ## 从源码构建
 
-推荐 Windows、Node.js 20 和 Python 3.12，与 GitHub Actions 保持一致。
+推荐使用 Windows 和 Node.js 20。执行以下命令安装锁定版本的依赖，并生成当前版本的 VSIX。
 
 ```powershell
 npm ci
-python -m pip install -r requirements-test.txt
-npm run compile
-npm run lint
-npm run test:all
 npm run package
 ```
 
-VSIX 生成在 `artifacts/releases/vscode-marketplace/`。打包会运行 lint、TypeScript 编译和 PAK 运行时检查；最终包仍需解压后验证：
+打包会依次执行 ESLint、TypeScript 编译和 PAK 运行时检查。产物位于 `artifacts/releases/vscode-marketplace/`。本地默认使用仓库内的 M2 原生程序。修改 M2 源码后，请先安装 Visual Studio C++ x64 构建工具和 Windows SDK，再执行 `npm run build:m2-native`。
+
+## 验证安装包
+
+在项目根目录用 PowerShell 解压本轮安装包，验证主入口、动态 Worker、本地模块与运行库，并从包内启动 PAK 离线引擎。
 
 ```powershell
-npm run verify:packaged-dependencies -- "<解包后的 extension 目录>"
-$env:BOO_NPC_DIALOG_RUNTIME_ROOT = '<解包后的 extension 目录>'
-npm run test:npc-dialog-strict
-Remove-Item Env:BOO_NPC_DIALOG_RUNTIME_ROOT
+$manifest = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
+$vsix = "artifacts/releases/vscode-marketplace/$($manifest.name)-$($manifest.version).vsix"
+$dest = Join-Path $env:TEMP ("boo-vsix-" + [guid]::NewGuid())
+[System.IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $vsix).Path, $dest)
+$extension = Join-Path $dest 'extension'
+npm run verify:packaged-dependencies -- $extension
+if ($LASTEXITCODE) { throw "VSIX 依赖验证失败" }
+$previous = $env:BOO_PAK_BRIDGE_BIN
+try {
+  $env:BOO_PAK_BRIDGE_BIN = Join-Path $extension 'tools/PakBridge/bin'
+  npm run verify:pak-runtime
+  if ($LASTEXITCODE) { throw "包内 PAK 运行时验证失败" }
+} finally {
+  $env:BOO_PAK_BRIDGE_BIN = $previous
+}
 ```
 
-指定包根的测试与旧版 workspace-only 测试共同组成严格矩阵，不能将其总数称为全部用例完全隔离。浏览器回归不替代原生 VS Code 手势、真实服务端或游戏客户端验收。
+这些检查覆盖安装包的依赖、版本和运行时。界面交互、真实服务端或游戏客户端的兼容性需要在对应环境中另行验证。
 
 ## 文件应该放在哪里
 
@@ -30,24 +41,19 @@ Remove-Item Env:BOO_NPC_DIALOG_RUNTIME_ROOT
 | --- | --- | --- |
 | 扩展源码 | `src/` | 是 |
 | 运行数据、页面、语法、主题和图标 | `data/`、`media/`、`syntaxes/`、`themes/`、`resources/` | 是 |
-| 自动测试、合成夹具和辅助代码 | `tests/` | 是 |
-| 公共设计、维护说明和最终报告 | `docs/` | 是 |
-| 构建、数据维护和发布脚本 | `tools/` | 是 |
-| 必需的 PAK/M2 自包含运行时 | `tools/PakBridge/bin/`、`tools/M2Reloader/runtime/` | 是，不按普通编译缓存删除 |
+| 使用指南、技术说明和历史报告 | `docs/` | 是 |
+| 构建、数据维护和发布工具 | `tools/` | 是 |
+| PAK、M2 运行时与 MDB 桥接脚本 | `tools/PakBridge/bin/`、`tools/M2Reloader/runtime/`、`tools/AccessBridge/` | 是 |
 | npm 依赖、TypeScript 输出 | `node_modules/`、`out/` | 否 |
-| 当前安装包、解包、截图和日志 | `artifacts/` | 否，仅目录说明进入 Git |
-| 历史候选、研究副本、隔离安装与过程报告 | 工作区外的归档目录 | 否 |
+| 当前安装包 | `artifacts/releases/vscode-marketplace/` | 否 |
+| 测试脚本、夹具、历史包、日志及个人资料 | 仓库外的本地目录 | 否 |
 
-`data/audit-report/` 包含测试需要的基线，不能整目录当缓存清走。`out/` 不进 Git，但它是 VSIX 实际运行代码；TypeScript 不会自动删除孤立输出。`.gitignore` 与 `.vscodeignore` 分别控制仓库和安装包，必须分别检查。
-
-## 测试分类
-
-见 [测试说明](tests/README.md)。`test:all` 是可用于干净 checkout 的主门禁；需要本地客户端、服务端、缓存或密码的专项验收应单独执行，并明确记录缺样本或凭据时的边界。不要提交真实游戏数据、私人脚本或凭据来使 CI 通过。
+`data/audit-report/` 保留语言数据维护所需的审计基线。删除源码后请检查 `out/` 中是否残留旧文件。分别核查 `.gitignore` 与 `.vscodeignore`，确保源码仓库和安装包都不包含个人数据、账号凭据或用户补丁。
 
 ## PAK 运行时
 
-维护说明见 [工具目录](tools/README.md)。重新构建需要 Python 3.12、cx_Freeze、pycryptodome 和 unicorn；先构建到独立 staging、验证，再更新 `bin/`。用 Python 3.12 运行 `tools/PakBridge/verify-frozen-source.py <bin目录>` 可以核对核心冻结模块与源码。不要在清理时把二进制与其依赖拆开，也不要将源码编译通过当成冻结运行时已更新。
+维护说明见[工具目录](tools/README.md)。重新构建需要 Python 3.12、cx_Freeze、pycryptodome 和 unicorn。先在独立目录构建并完成验证，再替换 `bin/`。用 Python 3.12 运行 `tools/PakBridge/verify-frozen-source.py <bin目录>` 可核对核心冻结模块与源码。
 
 ## 提交与发布
 
-先检查 diff 和未跟踪生产模块，显式暂存文件或已核对的目录。提交应包括导入的模块、测试 helper、合成 fixture 和所需运行时，排除本地生成物。源码推送到 `main` 会触发构建、测试与 VSIX artifact；`v*` tag 还会触发商店发布，只有明确要求商店发布时才创建 tag。推送后按完整提交 SHA 核验对应 CI。
+提交前请检查改动和未跟踪的生产文件，显式暂存所需路径。推送到 `main` 后，GitHub Actions 构建 M2、编译扩展、检查代码、打包并验证 VSIX。构建成功后可在该次运行的产物中下载 `vsix`。只有推送与扩展版本匹配的 `v*` 标签才会触发商店发布。

@@ -39,7 +39,7 @@ export function pakStructureProfileIds(): readonly string[] { return ids; }
 export function pakStructureContract(id: string): PakStructureContract {
   if (!(ids as readonly string[]).includes(id)) throw new Error('未登记的 PAK 结构 profile');
   if (id.startsWith('pack4-')) {
-    return { id, evidence: ['src/utils/pack4-reader.ts', 'tests/pak-hxm-pack4.test.js',
+    return { id, evidence: ['src/utils/pack4-reader.ts',
       'docs/reports/STANDARD_PAK_COMPATIBILITY_FIX_20260924.md'],
     globalFields: [field('slotCount', id === 'pack4-ksf-bgra' ? 24 : 48, 4, 'u32le'),
       field('indexSize', 44, 4, 'u32le')],
@@ -56,7 +56,7 @@ export function pakStructureContract(id: string): PakStructureContract {
     const v0 = id === 'hxm2-lz-v0';
     return { id, evidence: ['GXX Pak.pas:71-89,800-899,1403-1489,2471-2539',
       'GXX GameImages.pas:1024-1088; RLEUnit.pas:185-250',
-      'docs/specifications/PAK_STRUCTURE_CONTRACTS_20260925.md', 'tests/pak-hxm-layouts.test.js'],
+      'docs/specifications/PAK_STRUCTURE_CONTRACTS_20260925.md'],
     globalFields: [standardGlobal[0], standardGlobal[1], field('version', 50, 1, 'u8'),
       field('versionReservedBytes', 51, 3, 'opaque bytes, not part of version'),
       standardGlobal[3], field('bitCount', 58, 2, 'u16le')],

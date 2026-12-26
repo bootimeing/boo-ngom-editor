@@ -67,8 +67,8 @@
 - [解包清单](../../artifacts/pak-completion-20260926/unpack-ui-window-r2.json)
 - [真实宿主结果](../../artifacts/ui-window-20260926/runs/2026-09-26T08-23-31-230Z-3d5e4505/result.json)
 - [隔离与完整性结果](../../artifacts/ui-window-20260926/runs/2026-09-26T08-23-31-230Z-3d5e4505/wrapper-result.json)
-- [窗口生命周期回归](../../tests/ui-window-lifecycle.test.js)
-- [页面重建回归](../../tests/ui-window-state-browser.test.js)
-- [背景锁定回归](../../tests/ui-background-lock-browser.test.js)
+- [窗口生命周期回归](https://github.com/bootimeing/boo-ngom-editor/blob/34f3db9d189eced0ee848bdd6182ba669788d411/tests/ui-window-lifecycle.test.js)
+- [页面重建回归](https://github.com/bootimeing/boo-ngom-editor/blob/34f3db9d189eced0ee848bdd6182ba669788d411/tests/ui-window-state-browser.test.js)
+- [背景锁定回归](https://github.com/bootimeing/boo-ngom-editor/blob/34f3db9d189eced0ee848bdd6182ba669788d411/tests/ui-background-lock-browser.test.js)
 
 边界：本轮按受影响范围验证，没有重跑无关地图、全量 PAK 语料或完整游戏客户端。状态恢复针对同一编辑器 panel 的跨窗口页面重建，不等同文件保存、关闭编辑器后的项目存档或应用重启恢复。状态大小仍随实际画布元素和动画帧增长，不承诺任意画布恒定内存；原倒计时仍是静态预览。

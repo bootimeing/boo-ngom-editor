@@ -80,7 +80,7 @@ Host 内部 `loadedPakResults` 富对象数组尚未重构；本轮收紧的是 
 
 ## 可复核证据
 
-- 可执行工具：[archive-stress.js](../../tools/pak/archive-stress.js)。仅显式 `--run` 启动，没有加入 `test:all`。
+- 可执行工具：[archive-stress.js](https://github.com/bootimeing/boo-ngom-editor/blob/34f3db9d189eced0ee848bdd6182ba669788d411/tools/pak/archive-stress.js)。仅显式 `--run` 启动，没有加入 `test:all`。
 - 成功证据：[stress-r2.json](../../artifacts/pak-completion-20260926/stress-r2.json)。记录完整运行时 SHA-256、工具 SHA-256、Node/平台、各阶段内存和计时。
 - 当前候选复验：[stress-candidate-scale-r1.json](../../artifacts/pak-completion-20260926/stress-candidate-scale-r1.json)，与上述原生 `scale-r1` 使用同一冻结候选目录。
 - 历史候选复验：[stress-candidate-r2.json](../../artifacts/pak-completion-20260926/stress-candidate-r2.json)。实际使用 `unpacked-r2/extension`，两场景均通过；紧凑目录之后的交付不再以此运行时为准。

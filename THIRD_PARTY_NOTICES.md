@@ -13,13 +13,6 @@ BOO 自有源代码按根目录 `LICENSE` 中的 MIT License 发布。下列第�
 
 这些组件的直接及传递依赖由 `package-lock.json` 固定。VSIX 只打入运行所需文件，并保留相应包内许可证文件。
 
-## 测试依赖
-
-`requirements-test.txt` 固定以下源码测试依赖，仅用于 PAK 密钥派生回归和 GitHub Actions，不进入 VSIX：
-
-- PyCryptodome 3.23.0，按其上游 BSD / Public Domain 声明使用。
-- Unicorn 2.1.4，按其上游 BSD License 声明使用。
-
 ## Webview 组件
 
 `media/vendor/tabulator/` 使用 Tabulator 6.5.2，版权归 Oli Folkerd 及其贡献者所有，按该目录中的 MIT License 使用。
@@ -32,9 +25,7 @@ BOO 自有源代码按根目录 `LICENSE` 中的 MIT License 发布。下列第�
 - `tools/PakBridge/bin/share/licenses/vc_redist/LICENSE.txt`
 - `tools/PakBridge/bin/share/licenses/vc_redist/LICENSE.RTF`
 
-## NPC 兼容展示素材
-
-`tests/fixtures/npc-looks/*.webp` 仅用于地图 Webview 的离线布局测试，不进入扩展发布包。原始地图运行时会读取用户已选择客户端中的 PAK/JPK/WIL/WZL，不再使用这些测试图片。测试图片不随 BOO 源码重新授权，也不包含在根目录 MIT License 的授权范围内。使用者只能在拥有相应权利或已经取得合法授权的情况下使用、修改或再分发这些素材。
+PakBridge 的构建和运行还使用 PyCryptodome 和 Unicorn。各组件及其绑定遵循相应上游许可证，详见 [PyCryptodome](https://github.com/Legrandin/pycryptodome) 和 [Unicorn](https://github.com/unicorn-engine/unicorn)。
 
 ## 不包含的资料
 

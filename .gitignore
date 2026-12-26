@@ -7,6 +7,12 @@ test-artifacts/
 archives/
 artifacts/*
 !artifacts/README.md
+/热血传奇策划/
+/tests/
+/src/script-injection/
+/media/script-injection.html
+/resources/script-injection.svg
+/data/script-libraries/
 data/temp/
 data/md-export/
 data/backup-*/

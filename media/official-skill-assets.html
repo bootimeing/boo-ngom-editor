@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>官方技能素材库</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --body-bg: var(--vscode-editor-background, #1e1e1e);
+  --surface: var(--vscode-sideBar-background, #252526);
+  --text: var(--vscode-editor-foreground, #d4d4d4);
+  --secondary: var(--vscode-descriptionForeground, #a0a0a0);
+  --border: var(--vscode-editorWidget-border, #434343);
+  --focus: var(--vscode-focusBorder, #007fd4);
+  --hover: var(--vscode-list-hoverBackground, #2a2d2e);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  background: var(--body-bg);
+  color: var(--text);
+  font: 14px/1.55 var(--vscode-font-family, "Microsoft YaHei", sans-serif);
+}
+main { max-width: 1100px; margin: 0 auto; padding: 24px clamp(12px, 4vw, 44px) 36px; }
+header { margin-bottom: 16px; }
+h1 { margin: 0 0 2px; font-size: 24px; line-height: 1.35; }
+.scope { margin: 0; color: var(--secondary); }
+.search-bar { display: block; margin: 20px 0; }
+.search-bar span { display: block; margin-bottom: 5px; font-weight: 600; }
+input {
+  width: min(100%, 390px);
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--vscode-input-background, var(--surface));
+  color: var(--vscode-input-foreground, var(--text));
+  font: inherit;
+}
+input::placeholder { color: var(--vscode-input-placeholderForeground, var(--secondary)); }
+input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.skill-group { margin: 22px 0 0; }
+h2 { margin: 0 0 7px; font-size: 16px; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 5px; }
+table { width: 100%; min-width: 490px; border-collapse: collapse; }
+th, td { padding: 7px 10px; text-align: left; vertical-align: top; }
+thead th { background: var(--surface); }
+tbody th { width: 22%; font-weight: 600; }
+tbody td:nth-child(2) { width: 19%; }
+tbody td:nth-child(3) { width: 16%; }
+tbody th, tbody td { border-top: 1px solid var(--border); }
+tbody tr:hover { background: var(--hover); }
+code { font: inherit; font-family: var(--vscode-editor-font-family, Consolas, monospace); }
+.pair { display: block; }
+.empty { color: var(--secondary); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>技能素材替换位置</h1>
+    <p class="scope">GOM-GEE · 关于技能特效替换和调用说明</p>
+  </header>
+  <label class="search-bar">
+    <span>查找技能素材</span>
+    <input type="search" id="skillSearch" placeholder="技能、图标、素材文件或索引" autocomplete="off">
+  </label>
+  <p id="noMatches" class="empty" role="status" hidden>没有匹配的技能素材。</p>
+
+  <section class="skill-group" aria-labelledby="warrior">
+    <h2 id="warrior">战士技能</h2>
+    <div class="table-wrap">
+      <table aria-labelledby="warrior">
+        <thead><tr><th scope="col">技能</th><th scope="col">图标</th><th scope="col">素材文件</th><th scope="col">素材索引及说明</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">攻杀</th><td>图标10-11</td><td><code>magic</code></td><td>800-879</td></tr>
+          <tr><th scope="row">刺杀</th><td>图标26-27</td><td><code>magic</code></td><td>1410-1499</td></tr>
+          <tr><th scope="row">半月</th><td>图标46-47</td><td><code>magic</code></td><td>1700-1789</td></tr>
+          <tr><th scope="row">烈火</th><td>图标48-49</td><td><code>magic</code></td><td>3480-3569</td></tr>
+          <tr><th scope="row">开天斩</th><td>图标46-47</td><td><code>magic5</code></td><td>470-789</td></tr>
+          <tr><th scope="row">逐日剑法</th><td>图标106-107</td><td><code>magic6</code></td><td>510-599</td></tr>
+          <tr><th scope="row">双龙斩</th><td>图标88-89</td><td><code>magic2</code></td><td>40-129</td></tr>
+          <tr><th scope="row">狮子吼</th><td>图标86-87</td><td><code>magic2</code></td><td>710-729</td></tr>
+          <tr><th scope="row">龙影剑法</th><td>2图标594-595</td><td><code>magic2</code></td><td>740-899</td></tr>
+          <tr><th scope="row">雷霆剑法</th><td>图标76-77</td><td><code>magic2</code></td><td>210-389</td></tr>
+          <tr><th scope="row">擒龙手</th><td>图标52-53</td><td><code>magic</code></td><td>3960-3999</td></tr>
+          <tr><th scope="row">十步一杀</th><td>2图标584-585</td><td><code>magic10</code></td><td>200-219(释放) 200-239(目标)</td></tr>
+          <tr><th scope="row">十步一杀</th><td>—</td><td><code>magic5</code></td><td>10-89(人物影子)</td></tr>
+          <tr><th scope="row">彻地钉</th><td>图标2-3</td><td><code>Mon14</code></td><td>410-419(恶魔攻击通用)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="skill-group" aria-labelledby="mage">
+    <h2 id="mage">法师技能</h2>
+    <div class="table-wrap">
+      <table aria-labelledby="mage">
+        <thead><tr><th scope="col">技能</th><th scope="col">图标</th><th scope="col">素材文件</th><th scope="col">素材索引及说明</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">火球术</th><td>图标2-3</td><td><code>magic</code></td><td>0-179</td></tr>
+          <tr><th scope="row">大火球</th><td>图标6-7</td><td><code>magic</code></td><td>400-579</td></tr>
+          <tr><th scope="row">诱惑之光</th><td>图标36-37</td><td><code>magic</code></td><td>1560-1579</td></tr>
+          <tr><th scope="row">瞬息移动</th><td>图标38-39</td><td><code>magic</code></td><td>1590-1609</td></tr>
+          <tr><th scope="row">火墙</th><td>图标40-41</td><td><code>magic</code></td><td>1620-1639</td></tr>
+          <tr><th scope="row">爆裂火焰</th><td>图标42-43</td><td><code>magic</code></td><td>1650-1679</td></tr>
+          <tr><th scope="row">地狱雷光</th><td>图标44-45</td><td><code>magic</code></td><td>1680-1699</td></tr>
+          <tr><th scope="row">抗拒火环</th><td>图标12-13</td><td><code>magic</code></td><td>900-919</td></tr>
+          <tr><th scope="row">地狱火</th><td>图标14-15</td><td><code>magic</code></td><td>920-939</td></tr>
+          <tr><th scope="row">疾光电影</th><td>图标16-17</td><td><code>magic</code></td><td>970-1149</td></tr>
+          <tr><th scope="row">雷电术</th><td>图标18-19</td><td><code>magic2</code></td><td>10-29(群体雷电共用)</td></tr>
+          <tr><th scope="row">冰咆哮</th><td>图标62-63</td><td><code>magic</code></td><td>3840-3869</td></tr>
+          <tr><th scope="row">魔法盾</th><td>图标58-59</td><td><code>magic</code></td><td>3880-3909</td></tr>
+          <tr><th scope="row">圣言</th><td>图标60-61</td><td><code>magic</code></td><td>3920-3949</td></tr>
+          <tr><th scope="row">灭天火</th><td>图标68-69</td><td><code>magic2</code></td><td>130-159</td></tr>
+          <tr><th scope="row">寒冰掌</th><td>图标78-79</td><td><code>magic2</code></td><td>400-589</td></tr>
+          <tr><th scope="row">流星火雨</th><td>图标102-103</td><td><code>magic6</code></td><td>630-689</td></tr>
+          <tr><th scope="row">火龙气焰</th><td>图标90-91</td><td><code>magic2</code></td><td>910-949</td></tr>
+          <tr><th scope="row">冰霜群雨</th><td>2图标590-591</td><td><code>magic10</code></td><td>60-79(释放) 80-99(目标)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="skill-group" aria-labelledby="taoist">
+    <h2 id="taoist">道士技能</h2>
+    <div class="table-wrap">
+      <table aria-labelledby="taoist">
+        <thead><tr><th scope="col">技能</th><th scope="col">图标</th><th scope="col">素材文件</th><th scope="col">素材索引及说明</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">治疗术</th><td>图标4-5</td><td><code>magic</code></td><td>200-219(释放) 370-389(目标)</td></tr>
+          <tr><th scope="row">群体治疗术</th><td>图标54-55</td><td><code>magic</code></td><td>1790-1809</td></tr>
+          <tr><th scope="row">施毒术</th><td>图标8-9</td><td><code>magic</code></td><td>600-619(释放) 760-779(目标)</td></tr>
+          <tr><th scope="row">群体施毒术</th><td>图标8-9</td><td><code>magic</code></td><td>600-619(释放) 760-779(目标)(诅咒术效果GOM-9-46)</td></tr>
+          <tr><th scope="row">净化术</th><td>图标80-81</td><td><code>magic2</code></td><td>600-639</td></tr>
+          <tr><th scope="row">困魔咒</th><td>图标28-29</td><td><code>magic</code></td><td>1380-1409(安全区光柱同用)</td></tr>
+          <tr><th scope="row">幽灵盾</th><td>图标22-23</td><td><code>magic</code></td><td>1320-1339</td></tr>
+          <tr><th scope="row">战甲术</th><td>图标23-24</td><td><code>magic</code></td><td>1340-1359</td></tr>
+          <tr><th scope="row">隐身术</th><td>图标32-33</td><td><code>magic</code></td><td>1520-1529</td></tr>
+          <tr><th scope="row">集体隐身术</th><td>图标34-35</td><td><code>magic</code></td><td>1540-1549</td></tr>
+          <tr><th scope="row">气功波</th><td>图标72-73</td><td><code>magic2</code></td><td>190-199</td></tr>
+          <tr><th scope="row">无极真气</th><td>图标70-71</td><td><code>magic2</code></td><td>160-179</td></tr>
+          <tr><th scope="row">灵魂火符</th><td>图标20-21</td><td><code>magic</code></td><td>1160-1319(飞行) 1360-1379(击中)</td></tr>
+          <tr>
+            <th scope="row"><span class="pair">召唤月灵</span><span class="pair">骷髅</span></th>
+            <td><span class="pair">图标82-83</span><span class="pair">图标30-31</span></td>
+            <td><code>magic</code></td>
+            <td>1500-1509(自身)</td>
+          </tr>
+          <tr><th scope="row">召唤圣兽</th><td>图标56-57</td><td><code>magic2</code></td><td>0-9(自身)</td></tr>
+          <tr><th scope="row">飓风破</th><td>图标188-189</td><td><code>magic2</code></td><td>990-1029</td></tr>
+          <tr><th scope="row">噬血术</th><td>图标96-97</td><td><code>magic2</code></td><td>1130-1149(释放+目标) 1060-1089(延迟)</td></tr>
+          <tr><th scope="row">裂神符</th><td>图标132-133</td><td><code>magic8</code></td><td>600-930</td></tr>
+          <tr><th scope="row">死亡之眼</th><td>2图标586-587</td><td><code>magic10</code></td><td>0-29(释放) 30-59(目标)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="skill-group" aria-labelledby="other">
+    <h2 id="other">其他技能</h2>
+    <div class="table-wrap">
+      <table aria-labelledby="other">
+        <thead><tr><th scope="col">技能</th><th scope="col">图标</th><th scope="col">素材文件</th><th scope="col">素材索引及说明</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">分身术</th><td>图标148-149</td><td><code>magic5</code></td><td>0-99</td></tr>
+          <tr><th scope="row">护体神盾</th><td>图标100-101</td><td><code>magic5</code></td><td>790-799</td></tr>
+          <tr><th scope="row">乾坤大挪移</th><td>图标52-53</td><td><code>magic</code></td><td>1590-1609（瞬息移动）</td></tr>
+          <tr><th scope="row">倚天辟地</th><td>图标110-111</td><td><code>magic10</code></td><td>3220-3249(释放)</td></tr>
+          <tr><th scope="row">禁锢术</th><td>图标76-77</td><td><code>magic</code></td><td>1380-1409(困魔咒、安全区光柱同用)</td></tr>
+          <tr><th scope="row">心灵召唤、解毒术、擒龙手</th><td>图标52-53</td><td><code>magic</code></td><td>3960-3999</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script>
+const search = document.getElementById('skillSearch');
+const noMatches = document.getElementById('noMatches');
+const groups = Array.from(document.querySelectorAll('.skill-group'));
+search.addEventListener('input', () => {
+  const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  let hasMatches = false;
+  for (const group of groups) {
+    let groupMatches = false;
+    for (const row of group.querySelectorAll('tbody tr')) {
+      const content = Array.from(row.cells, cell => cell.textContent).join(' ').toLowerCase();
+      row.hidden = !terms.every(term => content.includes(term));
+      if (!row.hidden) groupMatches = true;
+    }
+    group.hidden = !groupMatches;
+    if (groupMatches) hasMatches = true;
+  }
+  noMatches.hidden = hasMatches;
+});
+</script>
+</body>
+</html>

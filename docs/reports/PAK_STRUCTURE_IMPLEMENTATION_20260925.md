@@ -72,7 +72,7 @@ GXX旧代码不能全部直接采用：`WriteHeader`被原作者标注为有明�
 - [最终真实结构报告](../../artifacts/pak-structure-implementation-20260925/real-structure-verified.json)
 - [最终当前源码全槽像素回归](../../artifacts/pak-structure-implementation-20260925/real-pixel-final.json)
 - [首次不启用离线引擎的检查记录](../../artifacts/pak-structure-implementation-20260925/real-structure-corpus.json)
-- [结构回归测试](../../tests/pak-structure.test.js)
+- [结构回归测试](https://github.com/bootimeing/boo-ngom-editor/blob/34f3db9d189eced0ee848bdd6182ba669788d411/tests/pak-structure.test.js)
 
 本轮保留所有先前未提交改动；未重写真实PAK、未清用户缓存、未修改VS Code安装、未升版或发布。按文档整理技能将字段规范、工具操作和实施结果分开，以免“有依据的结构”“已实现功能”“已经验收”混在一起。
 

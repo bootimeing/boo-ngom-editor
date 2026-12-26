@@ -1,9 +1,11 @@
 param(
     [ValidateSet('Jet4', 'ACE12', 'ACE16')]
-    [string]$Provider = 'Jet4'
+    [string]$Provider = 'Jet4',
+    [switch]$Stream
 )
 
 # One UTF-8 JSON request on stdin, one UTF-8 JSON result on stdout.
+# Stream mode uses one JSON request and result per line until stdin closes.
 # The caller chooses the PowerShell process architecture. No driver is installed.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -129,7 +131,7 @@ function Get-TypeName([int]$DataType, [bool]$IsLong) {
     }
 }
 
-function Get-DatabaseMetadata($Connection, $LocalNames) {
+function Get-DatabaseMetadata($Connection, $LocalNames, [string]$OnlyTable = '') {
     $tableSchema = $null
     $columnSchema = $null
     $keySchema = $null
@@ -140,6 +142,7 @@ function Get-DatabaseMetadata($Connection, $LocalNames) {
         $keySchema = $Connection.GetOleDbSchemaTable([Data.OleDb.OleDbSchemaGuid]::Primary_Keys, $null)
         foreach ($tableRow in $tableSchema.Rows) {
             $name = [string]$tableRow['TABLE_NAME']
+            if ($OnlyTable -and $name -cne $OnlyTable) { continue }
             if ([string]$tableRow['TABLE_TYPE'] -ine 'TABLE' -or -not $LocalNames.Contains($name)) { continue }
             $quoted = Quote-Identifier $name
             $command = $Connection.CreateCommand()
@@ -276,7 +279,7 @@ function Invoke-Mutation($Request, [string]$Path) {
     $transaction = $null
     $affectedRows = 0
     try {
-        $metadata = Get-DatabaseMetadata $connection $localNames
+        $metadata = Get-DatabaseMetadata $connection $localNames $tableName
         $matches = @($metadata | Where-Object { $_.name -ceq $tableName })
         if ($matches.Count -ne 1) { throw 'Only a local ordinary Access table may be edited.' }
         $table = $matches[0]
@@ -363,19 +366,24 @@ function Invoke-Replacement($Request) {
     if ([IO.Path]::GetDirectoryName($candidatePath) -ine $directory -or [IO.Path]::GetFileName($candidatePath) -notlike '.boo-access-*.mdb' -or $sourcePath -ieq $candidatePath) {
         throw 'An Access replacement requires a distinct same-directory .boo-access-*.mdb candidate.'
     }
-    $backupPathText = [string](Get-Property $Request 'backupPath')
-    if (-not [IO.Path]::IsPathRooted($backupPathText)) { throw 'An absolute backup path is required.' }
-    $backupPath = [IO.Path]::GetFullPath($backupPathText)
-    $backupDirectory = Join-Path $directory 'boo-database-backups'
-    if ([IO.Path]::GetDirectoryName($backupPath) -ine $backupDirectory -or [IO.File]::Exists($backupPath) -or [IO.Directory]::Exists($backupPath)) {
-        throw 'The backup must be a new file under the database boo-database-backups directory.'
-    }
+    $skipBackup = Get-Property $Request 'skipBackup' $false
+    if ($skipBackup -isnot [bool]) { throw 'skipBackup must be a boolean.' }
+    $backupPath = [string](Get-Property $Request 'backupPath')
+    if ($skipBackup -and $backupPath) { throw 'A backup path is invalid when backup is disabled.' }
     $expected = [string](Get-Property $Request 'expectedSha256')
     if ($expected -notmatch '^[0-9a-fA-F]{64}$') { throw 'A valid expected SHA-256 is required.' }
     $expectedCandidate = [string](Get-Property $Request 'expectedCandidateSha256')
     if ($expectedCandidate -notmatch '^[0-9a-fA-F]{64}$') { throw 'A valid verified candidate SHA-256 is required.' }
-    [void][IO.Directory]::CreateDirectory($backupDirectory)
-    if (([IO.File]::GetAttributes($backupDirectory) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'The backup directory must not be a reparse point.' }
+    if (-not $skipBackup) {
+        if (-not [IO.Path]::IsPathRooted($backupPath)) { throw 'An absolute backup path is required.' }
+        $backupPath = [IO.Path]::GetFullPath($backupPath)
+        $backupDirectory = Join-Path $directory 'boo-database-backups'
+        if ([IO.Path]::GetDirectoryName($backupPath) -ine $backupDirectory -or [IO.File]::Exists($backupPath) -or [IO.Directory]::Exists($backupPath)) {
+            throw 'The backup must be a new file under the database boo-database-backups directory.'
+        }
+        [void][IO.Directory]::CreateDirectory($backupDirectory)
+        if (([IO.File]::GetAttributes($backupDirectory) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'The backup directory must not be a reparse point.' }
+    }
     Assert-NoAccessLock $sourcePath
     $sourceStream = $null
     $candidateStream = $null
@@ -389,7 +397,11 @@ function Invoke-Replacement($Request) {
         $candidateStream.Dispose()
         $candidateStream = $null
         Assert-NoAccessLock $sourcePath
-        [IO.File]::Replace($candidatePath, $sourcePath, $backupPath)
+        if ($skipBackup) {
+            [IO.File]::Replace($candidatePath, $sourcePath, [NullString]::Value)
+        } else {
+            [IO.File]::Replace($candidatePath, $sourcePath, $backupPath)
+        }
     } finally {
         if ($null -ne $candidateStream) { $candidateStream.Dispose() }
         if ($null -ne $sourceStream) { $sourceStream.Dispose() }
@@ -397,8 +409,7 @@ function Invoke-Replacement($Request) {
     return @{ ok = $true; sha256 = $candidateHash; backupPath = $backupPath }
 }
 
-try {
-    $requestText = [Console]::In.ReadToEnd()
+function Invoke-BridgeRequest([string]$RequestText) {
     if ([string]::IsNullOrWhiteSpace($requestText)) { throw 'A JSON request is required.' }
     $request = $requestText | ConvertFrom-Json
     Assert-PlainObject $request 'request'
@@ -425,11 +436,32 @@ try {
         'replace' { $result = Invoke-Replacement $request }
         default { throw 'Unknown Access bridge action.' }
     }
+    return $result
+}
+
+function Write-BridgeError([string]$Message) {
+    # Keep provider diagnostics, but never serialize a connection or its string.
+    [Console]::Out.WriteLine((@{ ok = $false; error = $Message } | ConvertTo-Json -Depth 4 -Compress))
+}
+
+if ($Stream) {
+    while ($null -ne ($requestText = [Console]::In.ReadLine())) {
+        try {
+            $result = Invoke-BridgeRequest $requestText
+            [Console]::Out.WriteLine(($result | ConvertTo-Json -Depth 32 -Compress))
+        } catch {
+            Write-BridgeError $_.Exception.Message
+        }
+        [Console]::Out.Flush()
+    }
+    exit 0
+}
+
+try {
+    $result = Invoke-BridgeRequest ([Console]::In.ReadToEnd())
     [Console]::Out.WriteLine(($result | ConvertTo-Json -Depth 32 -Compress))
     exit 0
 } catch {
-    # Keep provider diagnostics, but never serialize a connection or its string.
-    $message = $_.Exception.Message
-    [Console]::Out.WriteLine((@{ ok = $false; error = $message } | ConvertTo-Json -Depth 4 -Compress))
+    Write-BridgeError $_.Exception.Message
     exit 1
 }

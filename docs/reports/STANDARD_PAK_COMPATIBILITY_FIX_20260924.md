@@ -127,5 +127,5 @@ SHA-256：
 - [源码全槽结果](../../artifacts/standard-pak-impl-20260924/all-runtime-results.json)
 - [最终包内全槽结果](../../artifacts/standard-pak-impl-20260924/packaged-results.json)
 - [HXM 独立元数据与像素摘要](../../artifacts/standard-pak-impl-20260924/hxm-blocks.json)
-- [三格式回归测试](../../tests/pak-hxm-pack4.test.js)
+- [三格式回归测试](https://github.com/bootimeing/boo-ngom-editor/blob/34f3db9d189eced0ee848bdd6182ba669788d411/tests/pak-hxm-pack4.test.js)
 - [上一轮未兼容基线](STANDARD_PAK_COMPATIBILITY_AUDIT_20260923.md)

@@ -13,7 +13,7 @@
 
 - [全项目功能与优化报告（2026-10-04）](reports/PROJECT_OPTIMIZATION_AUDIT_2026-10-04.md) · [HTML 阅读版](reports/PROJECT_OPTIMIZATION_AUDIT_2026-10-04.html)：功能入口、隔离反例、分层优化与验收标准；本轮仅审查，未实施修复。
 - [开发与目录约定](../CONTRIBUTING.md)
-- [测试分类与验收边界](../tests/README.md)
+- [检查 VSIX 运行依赖](../CONTRIBUTING.md#验证安装包)
 - [开发工具](../tools/README.md)
 - [PAK 可追溯结构规范](specifications/PAK_STRUCTURE_CONTRACTS_20260925.md)
 - [补丁资源工作台实施计划](plans/PATCH_RESOURCE_EDITOR_PLAN_20260926.md)
