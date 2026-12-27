@@ -723,6 +723,8 @@
                 case 'syncFromEditor':
                     // 来自VSCode文本编辑器的同步
                     if (msg.linked && msg.code !== undefined) {
+                        cancelPendingCanvasCode();
+                        if (_codeToCanvasTimer) { clearTimeout(_codeToCanvasTimer); _codeToCanvasTimer = null; }
                         _linkedEditorPath = msg.filePath;
                         _linkedEditorName = msg.fileName;
                         updateLinkedIndicator();
@@ -731,13 +733,21 @@
                             toggleCodeArea();
                         }
                         // 解析代码到画布（跳过重复内容）
-                        if (msg.code && msg.code !== _lastCodeSnapshot) {
+                        var linkedDraft = document.getElementById('codeOutput');
+                        linkedDraft.value = msg.code;
+                        linkedDraft.readOnly = complexCanvasSource(msg.code);
+                        if (linkedDraft.readOnly) {
+                            _lastCodeSnapshot = msg.code;
+                            preserveCanvasSource();
+                        } else if (msg.code && msg.code !== _lastCodeSnapshot) {
+                            clearCanvasProtectionHint();
                             _lastCodeSnapshot = msg.code;
                             _linkedEditorLock = true;
                             parseCodeToCanvasSilent(msg.code);
                             _linkedEditorLock = false;
                             showToast('🔗 已联动: ' + (msg.fileName || 'NPC脚本') + ' (' + elements.length + '个元素)');
                         } else if (!msg.code && _lastCodeSnapshot !== '') {
+                            clearCanvasProtectionHint();
                             _lastCodeSnapshot = '';
                             if (elements.length > 0) {
                                 elements = [];
@@ -1135,7 +1145,7 @@
             if (typeof folderAssets !== 'undefined' && folderAssets.length === 0 && typeof renderAllAssets === 'function') {
                 renderAllAssets();
             }
-            if (limited) {
+            if (limited && !hasProtectedCanvasDraft()) {
                 var codeOutput = document.getElementById('codeOutput');
                 if (codeOutput) codeOutput.value = '';
                 _lastCodeSnapshot = '';
@@ -1161,6 +1171,8 @@
                     }
                 } else {
                     indicator.style.display = 'none';
+                    document.getElementById('codeOutput').readOnly = false;
+                    if (complexCanvasSource(document.getElementById('codeOutput').value)) preserveCanvasSource();
                     var codeBtn = document.getElementById('toggleCodeBtn');
                     if (codeBtn) codeBtn.style.opacity = '';
                 }
@@ -2377,13 +2389,14 @@
             if (currentEngine === 'gom' || el.buttonTitle) html += field('图片标题','title',el.buttonTitle,'标题,X,Y,颜色#');
             html += field('悬停备注','tip',tag.tip,'^ 换行');
             var ids = String(el.buttonSendId || '');
-            html += field('提交输入框','ids',ids,currentEngine === 'lingfeng' ? '1,2 或 *' : '例如 1,2');
+            var supportsAll = currentEngine === 'lingfeng' || currentEngine === 'gom';
+            html += field('提交输入框','ids',ids,supportsAll ? '1,2 或 *' : '例如 1,2');
             var known = usedInputIds(), submitted = submittedIds(ids);
             var missing = submitted.filter(function(id) { return /^\d+$/.test(id) && !known.has(Number(id)); });
             if (missing.length) html += '<div class="input-id-warning" role="status">画布中未找到 ID ' + missing.join('、') + '</div>';
-            if (ids === '*' && currentEngine !== 'lingfeng') html += '<div class="input-id-warning" role="status">当前引擎请逐项指定要提交的 ID</div>';
+            if (ids === '*' && !supportsAll) html += '<div class="input-id-warning" role="status">当前引擎请逐项指定要提交的 ID</div>';
             html += '<div class="button-inputs" role="group" aria-label="选择要提交的输入框">';
-            if (currentEngine === 'lingfeng') html += '<label><input type="checkbox" data-submit-id="*"' + (ids === '*' ? ' checked' : '') + '>全部</label>';
+            if (supportsAll) html += '<label><input type="checkbox" data-submit-id="*"' + (ids === '*' ? ' checked' : '') + '>全部</label>';
             canvasInputs().forEach(function(input) {
                 var id = Number(input.inputId);
                 if (!known.delete(id)) return;
@@ -2426,7 +2439,7 @@
                     value = Array.from(ids).join(',');
                 }
                 value = value.trim().replace(/，/g, ',').replace(/\s*,\s*/g, ',');
-                if (value && !(value === '*' && currentEngine === 'lingfeng')) {
+                if (value && !(value === '*' && (currentEngine === 'lingfeng' || currentEngine === 'gom'))) {
                     var list = value.split(',');
                     if (!list.every(function(n) { return /^[1-9]\d*$/.test(n) && Number(n) <= inputIdLimit(); })) {
                         showToast('请输入 1–' + inputIdLimit() + ' 的 ID，多个 ID 用逗号分隔');
@@ -3861,6 +3874,7 @@
 
         window.clearCanvas = function() {
             var draft = document.getElementById('codeOutput');
+            if (complexCanvasSource(draft?.value) || (_linkedEditorPath && hasProtectedCanvasDraft())) return preserveCanvasSource();
             if (draft && (containsLoadingBar(draft.value) || unsupportedWindow(draft.value))) {
                 draft.value = '';
                 _lastCodeSnapshot = '';
@@ -5837,6 +5851,7 @@
         // 生成代码
         function generateCode() {
             var existing = document.getElementById('codeOutput')?.value;
+            if (complexCanvasSource(existing) || (_linkedEditorPath && hasProtectedCanvasDraft())) return preserveCanvasSource();
             if (unsupportedWindow(existing)) { showToast('此窗口使用动态参数或其他引擎写法，已保留原稿。'); return; }
             if (containsLoadingBar(existing)) {
                 showToast('已保留新面板源码。请单独编辑 LoadingBar，不能与旧式控件混用。');
@@ -5870,6 +5885,7 @@
         function parseCodeToCanvas() {
             var codeOutput = document.getElementById('codeOutput');
             var codeText = codeOutput.value.trim();
+            if (complexCanvasSource(codeText)) return preserveCanvasSource();
             if (unsupportedWindow(codeText)) { showToast('此窗口使用动态参数或其他引擎写法，已保留原稿。'); return; }
             if (containsLoadingBar(codeText)) {
                 if (currentEngine === '996pc') openLoadingBarEditor(codeText);
@@ -6115,6 +6131,7 @@
             });
 
             function finalizeParse() {
+                if (hasProtectedCanvasDraft()) return;
                 if (!hasDialog) resetCanvasWindowExtras();
                 // 按原始顺序添加元素（过滤加载失败的）
                 elements = [];
@@ -6488,6 +6505,7 @@
             if (options?.layoutChanged && !_applyingRemote) postFullCanvasState();
             persistEditorState();
             if (_syncLock) return;
+            if (hasProtectedCanvasDraft()) { cancelPendingCanvasCode(); return; }
             if (!engCfg().supportsCodeGeneration) {
                 if (_canvasToCodeTimer) clearTimeout(_canvasToCodeTimer);
                 var unsupportedOutput = document.getElementById('codeOutput');
@@ -6499,8 +6517,7 @@
             function applyCanvasCode() {
                 _canvasToCodeTimer = null;
                 if (_syncLock) return;
-                var currentDraft = document.getElementById('codeOutput')?.value;
-                if (containsLoadingBar(currentDraft) || unsupportedWindow(currentDraft)) return;
+                if (hasProtectedCanvasDraft()) return;
 
                 var willIndexInput = document.getElementById('willIndex');
                 var willIndex = willIndexInput ? willIndexInput.value.trim() : '';
@@ -6555,6 +6572,40 @@
         // 静默版generateCode，返回代码字符串而不是写入textarea
         function pad3(n){var s=String(Math.round(Math.abs(n)));while(s.length<3)s="0"+s;return n<0?"-"+s:s}
         var INPUT_CANVAS_COORDINATE_BIAS = 4;
+
+        // 平面画布不能重建父子归属和事件。拦住整组，防止只回写其中能识别的控件。
+        function complexCanvasSource(source) {
+            return !!source && (/<&?(?:layout|listview|newline|full|oninit|onclick|useritem|monster|imgcountdown)(?=[:|>])/i.test(source) ||
+                /<&?[a-z][a-z0-9]*:(?!#[a-z]*\d+(?:~#?[a-z]*\d+)+:)(?:~#|#[^:\r\n>]*~)/i.test(source) ||
+                /\$ATTACHWINDOW:|^\s*(?:UPDATENPCCOMPONENTS|ADDCLIENTCONTROL|SETNPCOPTIONS|ADDBUTTONEX|#IFCOUNT)\b/im.test(source));
+        }
+
+        function hasProtectedCanvasDraft() {
+            function protectedSource(source) {
+                return complexCanvasSource(source) || containsLoadingBar(source) || unsupportedWindow(source);
+            }
+            return protectedSource(document.getElementById('codeOutput')?.value) ||
+                (_linkedEditorPath && protectedSource(_lastCodeSnapshot));
+        }
+
+        function preserveCanvasSource() {
+            cancelPendingCanvasCode();
+            var message = '此脚本含复杂控件或事件，已暂停画布回写。请在脚本中按 Ctrl+F12 预览。' +
+                (_linkedEditorPath ? '请在源文件中修改，或断开联动后编辑副本。' : '清空代码区或换成独立控件代码可恢复画布同步。');
+            var hint = document.getElementById('canvasCodeHint');
+            if (hint) { hint.hidden = false; hint.textContent = message; hint.dataset.protectedDraft = '1'; }
+            if (_linkedEditorPath && !_codeAreaVisible) toggleCodeArea();
+            persistEditorState(true);
+            showToast(message);
+        }
+
+        function clearCanvasProtectionHint() {
+            var hint = document.getElementById('canvasCodeHint');
+            if (!hint?.dataset.protectedDraft) return;
+            hint.hidden = true;
+            hint.textContent = '';
+            delete hint.dataset.protectedDraft;
+        }
 
         // 两个导入入口共用同一份窗口语义。保留省略参数、九宫格、弹出/画卷扩展及原有命令名。
         function unsupportedWindow(source) {
@@ -7247,6 +7298,7 @@
         function parseCodeToCanvasSilent(codeText) {
             if (!codeText) return;
             cancelPendingCanvasCode();
+            if (complexCanvasSource(codeText)) return preserveCanvasSource();
             if (unsupportedWindow(codeText)) { showToast('此窗口使用动态参数或其他引擎写法，已保留原稿。'); return; }
             if (containsLoadingBar(codeText)) {
                 showToast('已保留 LoadingBar 源码。请在 996PC 进度条设置中单独编辑新面板语句。');
@@ -7406,6 +7458,7 @@
             });
 
             function finSync() {
+                if (hasProtectedCanvasDraft()) return;
                 if (!hasDialog) resetCanvasWindowExtras();
                 elements = [];
                 for (var i = 0; i < loadedElements.length; i++) {
@@ -7456,6 +7509,7 @@
             var codeOutput = document.getElementById('codeOutput');
             if (codeOutput) {
                 codeOutput.addEventListener('input', function() {
+                    if (!complexCanvasSource(codeOutput.value)) clearCanvasProtectionHint();
                     persistEditorState(true);
                     syncCodeToCanvas();
                 });

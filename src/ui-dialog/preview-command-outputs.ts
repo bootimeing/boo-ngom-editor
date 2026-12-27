@@ -16,6 +16,10 @@ const commonOutputs: Readonly<Record<string, readonly number[]>> = {
 
 const engineOutputs: Readonly<Record<EngineId, Readonly<Record<string, readonly number[]>>>> = {
   GOM: {
+    GETDBIDXITEMFIELDVALUE: [2], GETITEMFIELDVALUE: [2], GETEQUIPSTAT: [3], GETUPGRADECOUNT: [1],
+    GETCUSTOMITEMVALUE: [2, 3, 4, 5, 6], GETMONAFFIXINFO: [1], GETMONAFFIX: [2], QUERYMAPTARGETS: [9],
+    CHECKTIMEINTERVAL: [4], CHECKTIME: [4], GETDATETIME: [1], SORTSTRING: [2], TAKESELECTEDBAGITEMS: [0],
+    GETCROSSPLAYERCOUNT: [0], GETCROSSPLAYERCOUNTBYREGION: [1], REPAIRALL: [0, 1], GETSLAVEINFO: [1, 2, 4, 5, 6],
     CSVGETCELLTEXT: [3], CSVGETCELLINFO: [1, 2], CSVFINDTEXTROW: [5], GETLISTSTRINGEX: [2],
     GETITEMNAMEBYMAKEINDEX: [1], CALCPER: [2], PERCENT: [0], GETRANDOMLINETEXTEX: [1],
     CHECKBAGITEM: [1], CHECKSLAVENAME: [1], CHECKITEMADDVALUEEX: [4], CHECKREVIVAL: [0], CHECKSKILL: [4, 5],
@@ -26,6 +30,7 @@ const engineOutputs: Readonly<Record<EngineId, Readonly<Record<string, readonly 
     CACHEGETSTRINGPOSEX: [2, 3], CHECKUSERDATE: [3, 4], FINDMONPOINT: [2, 3], GETGUILDMEMBERCOUNT: [1],
   },
   '996PC': {
+    GETNEWITEMADDVALUE: [2], TAKEBAGITEM: [6], SELLBAGITEM: [1, 2],
     GETCAMP: [0], GETRANKLEVELBYNO: [2],
     GETITEMNAMEBYMAKEINDEX: [1], GETDBIDXITEMFIELDVALUE: [2], HUMVARRANK: [1], CALCPER: [2], PERCENT: [0],
     CHECKBAGITEM: [1], CHECKREVIVAL: [0], CHECKCACHEGETSTRINGPOSEX: [2, 3],
@@ -57,7 +62,30 @@ export function runtimePreviewOutputIndexes(command: string, engine: EngineId): 
  * invented family. The 996PC manual's example reads S$变量排序1 / N$变量排序1.
  */
 export function runtimePreviewOutputFamilyIndexes(command: string, engine: EngineId): readonly number[] | undefined {
+  if (engine === 'GOM' && command.toUpperCase() === 'QUERYMAPTARGETS') return [4, 5, 6, 7, 8];
   return engine === '996PC' && command.toUpperCase() === 'SORTHUMVAR' ? [1, 2] : undefined;
+}
+
+/** GOM writes prefix_0 through prefix_(count-1), leaving later rows untouched. */
+export function isRuntimeFamilyMember(name: string, prefix: string, parts: readonly string[], engine: EngineId): boolean {
+  if (!name.startsWith(prefix)) return false;
+  const suffix = name.slice(prefix.length);
+  if (engine === '996PC') return /^[1-9]\d*$/.test(suffix);
+  if (engine !== 'GOM' || !/^_(0|[1-9]\d*)$/.test(suffix)) return false;
+  const limit = Number(parts[2]);
+  return !(limit > 0) || Number(suffix.slice(1)) < limit;
+}
+
+/** CLEARVAR uses a count. An invalid static range is a no-op, never a partial clear. */
+export function clearVariableRange(parts: readonly string[], engine: EngineId) {
+  const start = /^(S|N)(\d+)$/i.exec(parts[0] || '');
+  if (!start || engine === '996PC') return;
+  const family = start[1].toUpperCase();
+  if (engine === 'GEE' && family !== 'S') return;
+  const first = Number(start[2]);
+  const count = /^[+-]?\d+$/.test(parts[1] || '') ? Number(parts[1]) : undefined;
+  if (first >= 1000 || (count !== undefined && (count <= 0 || first + count > 1000))) return;
+  return { family, first, end: count === undefined ? 1000 : first + count, dynamic: count === undefined };
 }
 
 /** Fixed implicit registers, not a guess based on variable-shaped arguments. */

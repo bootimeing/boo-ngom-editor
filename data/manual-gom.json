@@ -1,6 +1,6 @@
 {
   "engine": "GOM",
-  "sha256": "c8d641d6ac72970af427a297136ba80cbc2e250876e5ed0ec9c14071004a7763",
+  "sha256": "4642643cb6f8fc67e6efe8c5308fb3faead397f4de72ae9981265c9d3d5d0ba5",
   "functions": {
     "ADDBUTTON": {
       "details": "在客户端界面建立按钮，点击执行QFunction中的对应标签。按钮编号 1～100，对应 QFunction 的 @ButtonClick1～100。",
@@ -31,33 +31,36 @@
       "completionEnabled": true
     },
     "ADDBUTTONEX": {
-      "details": "在客户端界面建立按钮，点击执行QFunction中的对应标签。编号 1～100。完整九参，无特效时用 * 补齐第 4～7 参。第 8 参为标题|提示，第 9 参为位置。",
-      "syntax": "ADDBUTTONEX 编号|X|Y|移动|分组 按钮资源 三态图 特效资源 常态特效 悬停特效 按下特效 标题|提示 位置",
+      "details": "客户端按钮编号 1～200，对应 QF 的 @ButtonClick1～200。无特效仍须在第 4～7 项用 * 占位。普通 ADDBUTTON 仍为 1～100。",
+      "syntax": "ADDBUTTONEX 编号|X|Y|移动|分组 按钮资源 三态图 特效资源 常态特效 悬停特效 按下特效 标题|提示 位置 [文字样式]",
       "paramList": [
-        "编号|X|Y|移动|分组",
-        "按钮资源",
+        "编号 1～200。编号|X|Y|移动|分组 后可追加 |对齐|置顶。对齐 0～8 依次为左上、右上、左下、右下、上中、下中、左中、右中、居中。置顶填 1。",
+        "按钮资源编号或已配置补丁名。",
         "三态图",
         "特效资源",
-        "常态特效",
+        "常态特效可追加第七段。1 在悬停或按下时隐藏，0 与对应状态叠加。",
         "悬停特效",
         "按下特效",
         "标题|提示",
-        "位置"
+        "附着位置。48 宠物界面，49 宠物背包，父窗口隐藏时内容一并隐藏。",
+        "文字色|底色|左偏移|上偏移|字体名|字号|样式。1 粗体、2 斜体、4 下划线、8 删除线，可相加。"
       ],
-      "params": "编号|X|Y|移动|分组 按钮资源 三态图 特效资源 常态特效 悬停特效 按下特效 标题|提示 位置",
+      "params": "编号|X|Y|移动|分组 按钮资源 三态图 特效资源 常态特效 悬停特效 按下特效 标题|提示 位置 [文字样式]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/自定义按钮.html",
         "title": "自定义按钮",
-        "revision": "2026-11-25"
+        "evidenceLine": 9
       },
       "completionVerified": true,
       "completionEnabled": true,
       "minArgs": 9,
-      "maxArgs": 9
+      "maxArgs": 10,
+      "snippet": "ADDBUTTONEX ${1:编号|X|Y|移动|分组} ${2:按钮资源} ${3:三态图} ${4:特效资源} ${5:常态特效} ${6:悬停特效} ${7:按下特效} ${8:标题|提示} ${9:位置}"
     },
     "ADDHPPER": {
       "details": "按最大HP或最大MP的比例恢复、扣除或设置当前值。",
@@ -836,26 +839,30 @@
       "completionEnabled": true
     },
     "CHECKMINE": {
-      "details": "检查背包中指定名称、指定品质的物品是否达到数量要求。品质须相等。第 4 参为 StdMode，省略或 0 时按 43 号矿石处理。",
+      "details": "检查背包物品，检测和扣除时须使用同一对象及类型。",
       "syntax": "CHECKMINE 物品名称 数量 品质 [StdMode]",
       "paramList": [
         "物品名称",
         "数量",
         "品质",
-        "StdMode"
+        "省略或 0 只按矿石 43 处理，聚灵珠必须指定 49。"
       ],
-      "params": "物品名称 数量 品质 StdMode",
+      "params": "物品名称 数量 品质 [StdMode]",
       "kind": "check",
       "contexts": [
         "IF"
       ],
       "source": {
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/脚本检测命令/检测物品纯度.htm",
         "title": "检测物品纯度",
-        "revision": "2026-11-25"
+        "evidenceLine": 8
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 4,
+      "snippet": "CHECKMINE ${1:物品名称} ${2:数量} ${3:品质}"
     },
     "CHECKNAMELISTPOSITION": {
       "details": "查找人物名字所在行，并按从0开始的行号比较位置。行号从 0 起，可把结果保存到第 4 参输出变量。",
@@ -2519,51 +2526,55 @@
       "completionEnabled": true
     },
     "HTTPGETEX": {
-      "details": "异步 GET 到指定地址，在发起请求的同一个 NPC 的返回标签中读取结果字符串。",
-      "syntax": "HTTPGETEX URL @返回标签 字符串变量",
+      "details": "异步请求。可同时省略标签和输出变量。HTTPSTATUS、HTTPBODY、HTTPJSONINT、HTTPJSONSTRING 仅本次回调及同步调用有效。",
+      "syntax": "HTTPGETEX URL [@返回标签] [字符串变量]",
       "paramList": [
         "URL",
-        "@返回标签",
-        "字符串变量"
+        "@标签 在发起 NPC 执行，QF:@_@标签 在 QFunction 执行，后者需收到响应正文。",
+        "进入回调前写入的字符串变量，如 S20。"
       ],
-      "params": "URL @返回标签 字符串变量",
+      "params": "URL [@返回标签] [字符串变量]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/游戏功能详解/HTTP、JSON脚本扩展.html",
         "title": "HTTP、JSON脚本扩展",
-        "revision": "2026-11-25"
+        "evidenceLine": 9
       },
       "completionVerified": true,
       "completionEnabled": true,
-      "minArgs": 3,
-      "maxArgs": 3
+      "minArgs": 1,
+      "maxArgs": 3,
+      "snippet": "HTTPGETEX ${1:URL}"
     },
     "HTTPPOSTEX": {
-      "details": "异步发送 POST。正文可包含空格，末尾依次识别类型、同 NPC 返回标签与接收变量。",
-      "syntax": "HTTPPOSTEX URL 正文 form|json|text @返回标签 字符串变量",
+      "details": "异步请求。可同时省略标签和输出变量。HTTPSTATUS、HTTPBODY、HTTPJSONINT、HTTPJSONSTRING 仅本次回调及同步调用有效。",
+      "syntax": "HTTPPOSTEX URL 正文 form|json|text [@返回标签] [字符串变量]",
       "paramList": [
         "URL",
         "正文",
         "form|json|text",
-        "@返回标签",
-        "字符串变量"
+        "@标签 在发起 NPC 执行，QF:@_@标签 在 QFunction 执行，后者需收到响应正文。",
+        "进入回调前写入的字符串变量，如 S20。"
       ],
-      "params": "URL 正文 form|json|text @返回标签 字符串变量",
+      "params": "URL 正文 form|json|text [@返回标签] [字符串变量]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/游戏功能详解/HTTP、JSON脚本扩展.html",
         "title": "HTTP、JSON脚本扩展",
-        "revision": "2026-11-25"
+        "evidenceLine": 10
       },
       "completionVerified": true,
       "completionEnabled": true,
-      "minArgs": 5
+      "minArgs": 3,
+      "snippet": "HTTPPOSTEX ${1:URL} ${2:正文} ${3:form|json|text}"
     },
     "HUMANDROPUSEITEM": {
       "details": "请求把指定槽位的装备掉到地面，并把结果名称写入变量。",
@@ -3860,27 +3871,29 @@
       "maxArgs": 4
     },
     "SETMONBURSTITEMS": {
-      "syntax": "SETMONBURSTITEMS 物品名 数量",
-      "details": "在 @KillMon 或 @OnKillMob 的本次同步杀怪流程中登记额外掉落。普通 NPC 或延时调用无效。",
-      "params": "物品名 数量",
+      "details": "杀怪回调中强制爆出指定物品，可由击杀者执行，也可用 M. 由被杀怪物执行。",
+      "syntax": "SETMONBURSTITEMS 物品名 数量 [GROUND]",
       "paramList": [
-        "要额外掉落的物品名称，须有对应的物品模板。",
-        "登记的物品数量，须为正整数。"
+        "物品名",
+        "数量",
+        "可选 GROUND 强制在怪物死亡坐标落地，即使开启直接入包也生效。"
       ],
+      "params": "物品名 数量 [GROUND]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
-      "minArgs": 2,
-      "maxArgs": 2,
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/强制怪物爆出指定物品.htm",
         "title": "强制怪物爆出指定物品",
         "evidenceLine": 8
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 3,
+      "snippet": "SETMONBURSTITEMS ${1:物品名} ${2:数量}"
     },
     "SETNEWCUSTOMITEMABIL": {
       "details": "设置属性位置 1～30 的模板（1～255），模板编号 0 关闭该位置。",
@@ -4292,95 +4305,112 @@
       "minArgs": 3
     },
     "CSVGETCELLINFO": {
-      "syntax": "CSVGETCELLINFO 文件 行数输出 列数输出",
-      "details": "从CSV文件读取活动、商店、成长等配置，减少重复硬编码。",
-      "params": "文件 行数输出 列数输出",
+      "details": "获取表格行列数。默认读普通坐标缓存，FILE 从文件读取，CACHE 使用 CSVOPENCACHE 已加载的显式缓存。",
+      "syntax": "CSVGETCELLINFO 文件 行数输出 列数输出 [FILE或CACHE]",
       "paramList": [
         "文件",
         "行数输出",
-        "列数输出"
+        "列数输出",
+        "默认读普通坐标缓存，FILE 从文件读取，CACHE 使用 CSVOPENCACHE 已加载的显式缓存。"
       ],
+      "params": "文件 行数输出 列数输出 [FILE或CACHE]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/CSV表格读取.htm",
         "title": "CSV表格读取",
         "evidenceLine": 9
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 4,
+      "snippet": "CSVGETCELLINFO ${1:文件} ${2:行数输出} ${3:列数输出}"
     },
     "CSVGETCELLTEXT": {
-      "syntax": "CSVGETCELLTEXT 文件 行 列 输出变量",
-      "details": "从CSV文件读取活动、商店、成长等配置，减少重复硬编码。",
-      "params": "文件 行 列 输出变量",
+      "details": "读取单元格文字。默认读普通坐标缓存，FILE 从文件读取，CACHE 使用 CSVOPENCACHE 已加载的显式缓存。",
+      "syntax": "CSVGETCELLTEXT 文件 行 列 输出变量 [起始序号] [FILE或CACHE]",
       "paramList": [
         "文件",
         "行",
         "列",
-        "输出变量"
+        "输出变量",
+        "默认从 0 开始，可填 1。指定第 6 项时必须填写起始序号。",
+        "默认读普通坐标缓存，FILE 从文件读取，CACHE 使用 CSVOPENCACHE 已加载的显式缓存。"
       ],
+      "params": "文件 行 列 输出变量 [起始序号] [FILE或CACHE]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/CSV表格读取.htm",
         "title": "CSV表格读取",
         "evidenceLine": 10
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 6,
+      "snippet": "CSVGETCELLTEXT ${1:文件} ${2:行} ${3:列} ${4:输出变量}"
     },
     "CSVFINDTEXTROW": {
-      "syntax": "CSVFINDTEXTROW 文件 文字 起行~止行 列 反向 输出行号",
-      "details": "从CSV文件读取活动、商店、成长等配置，减少重复硬编码。 行、列从0开始。空行和以分号开头的行不计入数据；普通表头仍占第0行。列数取第一条有效数据的列数，各行应保持相同列数。",
-      "params": "文件 文字 起行~止行 列 反向 输出行号",
+      "details": "查找文本行。显式缓存整格匹配，英文不区分大小写，找不到返回 -1。",
+      "syntax": "CSVFINDTEXTROW 文件 文字 行范围 列 反向 输出行号 [CACHE]",
       "paramList": [
         "文件",
         "文字",
-        "起行~止行",
-        "列",
-        "反向",
-        "输出行号"
+        "起行~止行。缓存中 ALL 搜索全表。",
+        "缓存模式列从 1 开始。",
+        "0 首项，1 末项。",
+        "缓存行号从 1 起算，含表头。",
+        "CACHE"
       ],
+      "params": "文件 文字 行范围 列 反向 输出行号 [CACHE]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/CSV表格读取.htm",
         "title": "CSV表格读取",
-        "evidenceLine": 11
+        "evidenceLine": 12
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 6,
+      "maxArgs": 7,
+      "snippet": "CSVFINDTEXTROW ${1:文件} ${2:文字} ${3:行范围} ${4:列} ${5:反向} ${6:输出行号}"
     },
     "FORMULATION": {
-      "syntax": "FORMULATION 表达式 结果变量",
-      "details": "计算数学表达式，把结果写入脚本变量，适合成长曲线、费用、积分和规则判定。计算结果不会自行改变人物属性。 表达式与输出变量之间用空格分隔；建议整个表达式内不放空格，命令保持一行。游戏数值先用<$STR(N80)>等形式展开，不直接写N80代替数值。",
-      "params": "表达式 结果变量",
+      "details": "计算表达式，失败写 0。",
+      "syntax": "FORMULATION 表达式 结果变量 [输出模式]",
       "paramList": [
         "表达式",
-        "结果变量"
+        "结果变量",
+        "省略时 Round 取整，恰好半数时取偶。0 保留两位小数，完整展示用文本变量。1 向零截断。"
       ],
+      "params": "表达式 结果变量 [输出模式]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/FORMULATION命令使用说明.html",
         "title": "FORMULATION命令使用说明",
-        "evidenceLine": 8
+        "evidenceLine": 4
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 3,
+      "snippet": "FORMULATION ${1:表达式} ${2:结果变量}"
     },
     "CALCUMOD": {
       "syntax": "CALCUMOD 被除数 除数 商输出 余数输出",
@@ -4448,24 +4478,26 @@
       "completionEnabled": true
     },
     "SETOFFTIMER": {
+      "details": "停止 QManage 的个人秒级定时器 @OnTimer编号。",
       "syntax": "SETOFFTIMER 编号",
-      "details": "为当前人物设置循环执行的秒级定时器。 编号0～255；同一人物同编号再次启动会更新间隔并重新计时，不会叠加多只定时器。",
-      "params": "编号",
       "paramList": [
-        "编号"
+        "编号 0～255。"
       ],
+      "params": "编号",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/个人定时器.htm",
         "title": "个人定时器",
         "evidenceLine": 9
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
     },
     "CHANGEHEARMSGCOLOR": {
       "syntax": "CHANGEHEARMSGCOLOR 分钟 颜色",
@@ -4883,24 +4915,28 @@
       "completionEnabled": true
     },
     "DELETEFILE": {
-      "syntax": "DELETEFILE 文件路径",
-      "details": "删除未缓存的文本文件；已载入缓存的文件则清空缓存内容。 相对路径以NPC目录为基准，也支持绝对路径。未缓存文件执行磁盘删除，失败会输出日志。",
-      "params": "文件路径",
+      "details": "警告！FILES 批量处理指定目录内所有普通文件，跳过子目录和文件链接。未缓存的文件从磁盘删除，已缓存的名单和 INI 只清空内容并保留文件。",
+      "syntax": "DELETEFILE 文件路径 [FILES]",
       "paramList": [
-        "文件路径"
+        "文件路径",
+        "使用 FILES 时第一项指定目录。"
       ],
+      "params": "文件路径 [FILES]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/删除文件.htm",
         "title": "删除文件",
         "evidenceLine": 8
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 2,
+      "snippet": "DELETEFILE ${1:文件路径}"
     },
     "DELGUILDMEMBER": {
       "syntax": "DELGUILDMEMBER 行会名 [人物名]",
@@ -5887,24 +5923,28 @@
       "completionEnabled": true
     },
     "CLEARNAMELIST": {
-      "syntax": "CLEARNAMELIST 文件路径",
-      "details": "清空指定名单文件内容，保留文件供后续继续使用。 清空整个文件内容，不是只删除当前人物；已缓存的文本或INI也会按对应缓存清空。",
-      "params": "文件路径",
+      "details": "警告！FILES 批量处理指定目录内所有普通文件，跳过子目录和文件链接。清空整份文件内容，保留文件名，旧记录无法由此命令恢复。",
+      "syntax": "CLEARNAMELIST 文件路径 [FILES]",
       "paramList": [
-        "文件路径"
+        "文件路径",
+        "使用 FILES 时第一项指定目录。"
       ],
+      "params": "文件路径 [FILES]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/清除列表内容.htm",
         "title": "清除列表内容",
         "evidenceLine": 8
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 2,
+      "snippet": "CLEARNAMELIST ${1:文件路径}"
     },
     "CLEARSTONEUPGRADE": {
       "syntax": "CLEARSTONEUPGRADE 装备位置",
@@ -5992,30 +6032,33 @@
       "completionEnabled": true
     },
     "DELMONHP": {
-      "syntax": "DELMONHP 数值 模式 保留参数 目标类型 分母 默认切割特效开关 飘血ID",
-      "details": "对脚本当前执行对象直接扣血；攻击事件中用M.定位当前目标，配置比例切割和飘血样式。",
-      "params": "数值 模式 保留参数 目标类型 分母 默认切割特效开关 飘血ID",
+      "details": "对目标切割扣血。",
+      "syntax": "DELMONHP 数值 模式 嘲讽判断 目标类型 [分母] [默认切割特效开关] [飘血ID]",
       "paramList": [
         "数值",
-        "模式",
-        "保留参数",
+        "0 当前 HP 百分比，1 固定，2 最大 HP 按分母，3、4 最大 HP 千分比、万分比，5、6 当前 HP 千分比、万分比，7 当前 HP 按分母。",
+        "1 仅切割当前仍受嘲讽的怪物。",
         "目标类型",
-        "分母",
+        "模式 2、7 的分母，最小 100。",
         "默认切割特效开关",
-        "飘字ID，指定显示样式；0～31对应内置样式"
+        "飘血ID"
       ],
+      "params": "数值 模式 嘲讽判断 目标类型 [分母] [默认切割特效开关] [飘血ID]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/百分比切割.htm",
         "title": "百分比切割",
         "evidenceLine": 8
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 7,
+      "snippet": "DELMONHP ${1:数值} ${2:模式} ${3:嘲讽判断} ${4:目标类型}"
     },
     "PROTECTHP": {
       "syntax": "PROTECTHP 触发最低血量 保留血量 有效秒数 百分比模式",
@@ -6267,33 +6310,37 @@
       "completionEnabled": true
     },
     "DELMONHPEX": {
-      "syntax": "DELMONHPEX 数值 模式 保留0 地图来源 X Y 范围 目标类型 分母 动画开关|飘字ID",
-      "details": "按固定值或比例对指定范围内合法敌对目标造成切割伤害。",
-      "params": "数值 模式 保留0 地图来源 X Y 范围 目标类型 分母 动画开关|飘字ID",
+      "details": "对范围内合法敌对目标切割扣血。",
+      "syntax": "DELMONHPEX 数值 模式 嘲讽 中心 X Y 范围 目标类型 [分母] [动画开关|飘字ID] [怪物等级条件]",
       "paramList": [
         "数值",
         "模式",
-        "保留0",
-        "地图来源",
+        "1 仅切割当前仍受嘲讽的怪物。",
+        "0 在当前地图，正数用攻击目标地图。TARGET 使用 M. 所指的同图对象，X、Y 填 0。",
         "X",
         "Y",
         "范围",
-        "目标类型",
+        "0 全部，1 人物，2 英雄及副将，3 怪物。",
         "分母",
-        "默认切割动画开关|飘字ID，复合参数不能拆为额外参数"
+        "动画开关|飘字ID",
+        "怪物等级条件"
       ],
+      "params": "数值 模式 嘲讽 中心 X Y 范围 目标类型 [分母] [动画开关|飘字ID] [怪物等级条件]",
       "kind": "action",
       "contexts": [
         "ACT"
       ],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/功能操作命令/范围百分比切割.htm",
         "title": "范围百分比切割",
         "evidenceLine": 8
       },
       "completionVerified": true,
-      "completionEnabled": true
+      "completionEnabled": true,
+      "minArgs": 8,
+      "maxArgs": 11,
+      "snippet": "DELMONHPEX ${1:数值} ${2:模式} ${3:嘲讽} ${4:中心} ${5:X} ${6:Y} ${7:范围} ${8:目标类型}"
     },
     "GETRANDOMNUMBERS": {
       "syntax": "GETRANDOMNUMBERS 最小 最大 数量 起始固定变量 实际数量输出",
@@ -10225,6 +10272,2558 @@
           }
         }
       ]
+    },
+    "ADDCUSTOMBUFF": {
+      "details": "按配置上限叠加 BUFF。仅填编号时按配置时长加一层，显式填持续秒数 0 会转为不限时。",
+      "syntax": "ADDCUSTOMBUFF 编号 [对象] [添加层数] [持续秒数]",
+      "paramList": [
+        "M2 自定义 BUFF 编号",
+        "SELF 当前对象，HERO 英雄。",
+        "添加层数，0 或 1 均按一层处理。",
+        "持续秒数。填 0 取消到期计时，正数受本服上限及重施规则约束。"
+      ],
+      "params": "编号 [对象] [添加层数] [持续秒数]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/BUFF.html",
+        "title": "BUFF",
+        "evidenceLine": 67
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 4,
+      "snippet": "ADDCUSTOMBUFF ${1:编号} ${2:SELF} ${3:添加层数} ${4:持续秒数}"
+    },
+    "DELCUSTOMBUFF": {
+      "details": "削减 BUFF 层数，达到现有层数时执行移除流程，否则保留原计时。",
+      "syntax": "DELCUSTOMBUFF 编号 对象 删除层数",
+      "paramList": [
+        "M2 自定义 BUFF 编号",
+        "SELF 当前对象，HERO 英雄。",
+        "删除层数，0 或 1 均按一层处理。"
+      ],
+      "params": "编号 对象 删除层数",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/BUFF.html",
+        "title": "BUFF",
+        "evidenceLine": 74
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 3
+    },
+    "CHECKCUSTOMBUFF": {
+      "details": "检查自定义 BUFF 是否达到最低层数。省略层数或填 0、1 时仅检查是否存在。",
+      "syntax": "CHECKCUSTOMBUFF 编号 [对象] [最低层数]",
+      "paramList": [
+        "M2 自定义 BUFF 编号",
+        "SELF 当前对象，HERO 英雄。",
+        "最低层数，0 或 1 均按一层处理。"
+      ],
+      "params": "编号 [对象] [最低层数]",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/BUFF.html",
+        "title": "BUFF",
+        "evidenceLine": 80
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 3,
+      "snippet": "CHECKCUSTOMBUFF ${1:编号}"
+    },
+    "CSVSETCELLTEXT": {
+      "details": "只改已有单元格。默认立即写盘并刷新普通缓存。末尾填 CACHE 时仅修改已显式载入的缓存，需另用 CSVSAVECACHE 保存。",
+      "syntax": "CSVSETCELLTEXT 文件 行 列 内容 [起始序号] [CACHE]",
+      "paramList": [
+        "文件",
+        "行",
+        "列",
+        "写入内容，含空格时用双引号包住。",
+        "行列编号默认从 0 开始，可填 1。",
+        "使用 CACHE 时须填第 5 项并先用 CSVOPENCACHE 载入。"
+      ],
+      "params": "文件 行 列 内容 [起始序号] [CACHE]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/CSV表格读取.htm",
+        "title": "CSV表格读取",
+        "evidenceLine": 11
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 6,
+      "snippet": "CSVSETCELLTEXT ${1:文件} ${2:行} ${3:列} ${4:内容}"
+    },
+    "CSVSAVECACHE": {
+      "details": "将显式 CSV 缓存写入磁盘。省略目标文件会覆盖原文件，另存副本时缓存名不变。",
+      "syntax": "CSVSAVECACHE 文件 [目标文件]",
+      "paramList": [
+        "文件",
+        "目标文件"
+      ],
+      "params": "文件 [目标文件]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/CSV表格读取.htm",
+        "title": "CSV表格读取",
+        "evidenceLine": 34
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 2,
+      "snippet": "CSVSAVECACHE ${1:文件}"
+    },
+    "SELECTBAGITEMS": {
+      "details": "筛选背包中的实例。条件段有选中物品时通过，动作段可连续追加。使用 TAKESELECTEDBAGITEMS 实际收取。",
+      "syntax": "SELECTBAGITEMS 物品名 类型 位置 比较符 数值 数量上限 [追加方式]",
+      "paramList": [
+        "多个数据库名用 | 分隔，* 检查整个背包。",
+        "0 附加属性，1 元素，2 名字颜色，3 装备星数。",
+        "附加属性 0～6，元素 0～19，-1 比较总和。颜色或星数填 0。",
+        "使用 >、< 或 =。",
+        "数值",
+        "0 全部，叠加物按实际件数计。",
+        "0 或省略重新筛选，-1 追加，数量上限按整份名单计算。"
+      ],
+      "params": "物品名 类型 位置 比较符 数值 数量上限 [追加方式]",
+      "kind": "check",
+      "contexts": [
+        "IF",
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/一键回收包裹物品[!].htm",
+        "title": "一键回收包裹物品[!]",
+        "evidenceLine": 42
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 6,
+      "maxArgs": 7,
+      "snippet": "SELECTBAGITEMS ${1:物品名} ${2:类型} ${3:位置} ${4:比较符} ${5:数值} ${6:数量上限}"
+    },
+    "TAKESELECTEDBAGITEMS": {
+      "details": "扣除名单中仍在背包里的实例，写入实际件数并清空名单。发奖前请核对返回数量。",
+      "syntax": "TAKESELECTEDBAGITEMS 数量变量",
+      "paramList": [
+        "数量变量"
+      ],
+      "params": "数量变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/一键回收包裹物品[!].htm",
+        "title": "一键回收包裹物品[!]",
+        "evidenceLine": 43
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "SETHUMANSHAPE": {
+      "details": "覆盖本次在线期间的造型，空槽和换装后也生效。",
+      "syntax": "SETHUMANSHAPE 部位 Shape",
+      "paramList": [
+        "0 衣服，1 武器，2 斗笠。",
+        "指定造型，填 -1 取消对应部位覆盖。"
+      ],
+      "params": "部位 Shape",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/修改物品的Shape.html",
+        "title": "修改物品的Shape",
+        "evidenceLine": 36
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "INITSABUK": {
+      "details": "警告！立即清空沙巴克占领记录和税金并恢复守卫。仅限受控的管理流程，避免普通玩家触发。",
+      "syntax": "INITSABUK",
+      "paramList": [],
+      "params": "",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/初始化沙巴克.htm",
+        "title": "初始化沙巴克",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 0
+    },
+    "SENDCENTERNOTICE": {
+      "details": "发送屏幕居中公告。全服公告遵守玩家的消息过滤设置。",
+      "syntax": "SENDCENTERNOTICE 字色 背景色 字号 行距 范围 毫秒 内容",
+      "paramList": [
+        "字色",
+        "背景色",
+        "字号",
+        "行距",
+        "0 目标人物，1 队伍，2 行会，3 同地图实例，4 本服在线玩家。",
+        "毫秒",
+        "内容"
+      ],
+      "params": "字色 背景色 字号 行距 范围 毫秒 内容",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/发送屏幕中间大字体信息[!].htm",
+        "title": "发送屏幕中间大字体信息[!]",
+        "evidenceLine": 14
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 7,
+      "maxArgs": 7
+    },
+    "CHECKTIMEINTERVAL": {
+      "details": "CHECKTIMEINTERVAL 可简写为 CheckTime。取结束时间减当前时间的秒差。参数有效时即使条件不成立也写入秒差。",
+      "syntax": "CHECKTIMEINTERVAL 当前时间 结束时间 比较符 判断数值 输出变量",
+      "paramList": [
+        "当前时间",
+        "结束时间",
+        "比较符 <、= 或 >。",
+        "判断数值",
+        "接收两时间秒差的变量。"
+      ],
+      "params": "当前时间 结束时间 比较符 判断数值 输出变量",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/取两个时间之间的相差.html",
+        "title": "取两个时间之间的相差",
+        "evidenceLine": 13
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 5,
+      "maxArgs": 5
+    },
+    "CHECKTIME": {
+      "details": "CHECKTIMEINTERVAL 可简写为 CheckTime。取结束时间减当前时间的秒差。参数有效时即使条件不成立也写入秒差。",
+      "syntax": "CHECKTIME 当前时间 结束时间 比较符 判断数值 输出变量",
+      "paramList": [
+        "当前时间",
+        "结束时间",
+        "比较符 <、= 或 >。",
+        "判断数值",
+        "接收两时间秒差的变量。"
+      ],
+      "params": "当前时间 结束时间 比较符 判断数值 输出变量",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/取两个时间之间的相差.html",
+        "title": "取两个时间之间的相差",
+        "evidenceLine": 20
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 5,
+      "maxArgs": 5
+    },
+    "PULLTARGETS": {
+      "details": "把符合攻击规则的目标拉到指定坐标周围。怪物排除名单见 PullTargetExclude.txt。",
+      "syntax": "PULLTARGETS 中心X 中心Y 搜索半径 目标类型 最大数量 怪物等级上限 仅空闲怪物 [集中到同一格]",
+      "paramList": [
+        "中心X",
+        "中心Y",
+        "方形半径 0～999，0 只检查中心格。",
+        "0 怪物，1 人物，2 两者。",
+        "成功移动的数量上限，0 不限。",
+        "0 不限制怪物等级。",
+        "1 排除已有攻击目标的怪物。",
+        "1 集中到中心格，受阻则保留原位。0 或省略分散在周围一格内。"
+      ],
+      "params": "中心X 中心Y 搜索半径 目标类型 最大数量 怪物等级上限 仅空闲怪物 [集中到同一格]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/吸怪引怪嘲讽.htm",
+        "title": "吸怪引怪嘲讽",
+        "evidenceLine": 35
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 7,
+      "maxArgs": 8,
+      "snippet": "PULLTARGETS ${1:中心X} ${2:中心Y} ${3:搜索半径} ${4:目标类型} ${5:最大数量} ${6:怪物等级上限} ${7:仅空闲怪物}"
+    },
+    "SETDAMAGEREDUCTION": {
+      "details": "为当前登录人物设置物理或魔法伤害减免。",
+      "syntax": "SETDAMAGEREDUCTION 伤害类型 来源 百分比 持续秒数",
+      "paramList": [
+        "PHYSICAL 物理，MAGIC 魔法。",
+        "1 通用，2 人物及英雄，3 怪物及怪物类召唤物。",
+        "减免比例 1～100。",
+        "持续时间，正整数秒。"
+      ],
+      "params": "伤害类型 来源 百分比 持续秒数",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/吸收指定怪物的伤害.htm",
+        "title": "吸收指定怪物的伤害",
+        "evidenceLine": 11
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 4
+    },
+    "SHOWOVERLAYTEXT": {
+      "details": "显示一条透明文字，新消息替换此前内容。",
+      "syntax": "SHOWOVERLAYTEXT 模式 X Y 显示毫秒 ESC开关 颜色 内容",
+      "paramList": [
+        "0 画面左上角，1 跟随人物，2 跟随鼠标。",
+        "X",
+        "Y",
+        "0 持续到清除、替换或退出。",
+        "1 允许按 ESC 关闭。",
+        "调色板编号 0～255。",
+        "支持脚本变量，空格用 [#] 表示。"
+      ],
+      "params": "模式 X Y 显示毫秒 ESC开关 颜色 内容",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/在屏幕上显示向上滚动信息.htm",
+        "title": "在屏幕上显示向上滚动信息",
+        "evidenceLine": 60
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 7,
+      "maxArgs": 7
+    },
+    "CLEAROVERLAYTEXT": {
+      "details": "清除当前玩家的透明文字。",
+      "syntax": "CLEAROVERLAYTEXT",
+      "paramList": [],
+      "params": "",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/在屏幕上显示向上滚动信息.htm",
+        "title": "在屏幕上显示向上滚动信息",
+        "evidenceLine": 61
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 0
+    },
+    "EXITWHILE": {
+      "details": "跳出当前一层 WHILE 循环。条件必须整组填写或全部省略，条件不成立时继续下一行。",
+      "syntax": "EXITWHILE [左值] [比较符] [右值]\nEXITWHILE",
+      "paramList": [
+        "左值",
+        "比较符",
+        "右值"
+      ],
+      "params": "[左值] [比较符] [右值]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/循环执行脚本.htm",
+        "title": "循环执行脚本",
+        "evidenceLine": 15
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 3,
+      "parameterForms": [
+        {
+          "syntax": "EXITWHILE",
+          "argumentCount": 0,
+          "params": []
+        }
+      ],
+      "snippet": "EXITWHILE"
+    },
+    "STARTCASTLEWAR": {
+      "details": "在 NPC 动作段立即开战，成功后走 QF 的 @BeginCastle。",
+      "syntax": "STARTCASTLEWAR 城堡名称 提前结束分钟数",
+      "paramList": [
+        "城堡名称",
+        "0 使用完整时长，正整数从默认时长中扣除，剩余时间须大于零。"
+      ],
+      "params": "城堡名称 提前结束分钟数",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/所有行会同时攻城.htm",
+        "title": "所有行会同时攻城",
+        "evidenceLine": 21
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "GETDATETIME": {
+      "details": "按格式获取时间文本。含空格的格式请用双引号，例如 \"yyyy-mm-dd hh:nn:ss\"。",
+      "syntax": "GETDATETIME 格式 输出变量",
+      "paramList": [
+        "格式",
+        "输出变量"
+      ],
+      "params": "格式 输出变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/时间戳转北京时间.html",
+        "title": "时间戳转北京时间",
+        "evidenceLine": 23
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "ACTIVATESKILL": {
+      "details": "为已学会的技能蓄力，仍执行施法触发与地图、耗蓝等检查。",
+      "syntax": "ACTIVATESKILL 技能ID 忽略冷却",
+      "paramList": [
+        "26 烈火剑法，56 逐日剑法，66 开天斩。",
+        "0 遵守正常冷却，1 可在冷却中蓄力。"
+      ],
+      "params": "技能ID 忽略冷却",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/清空技能CD.htm",
+        "title": "清空技能CD",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "SLAVEDELMONHP": {
+      "details": "仅在 QF 的 @SlaveAttack、@SlaveMagicAttack 内由宝宝对本次命中目标造成切割伤害。",
+      "syntax": "SLAVEDELMONHP 数值 模式 嘲讽 目标类型 [分母] [动画]",
+      "paramList": [
+        "数值",
+        "0 当前 HP 比例，1 固定值，2 最大 HP 比例。",
+        "1 只选择仍受嘲讽的怪物。",
+        "0 全部，1 人物，2 英雄，3 怪物。",
+        "分母 100～2147483647，默认 100。",
+        "1 播放切割动画，默认 0。"
+      ],
+      "params": "数值 模式 嘲讽 目标类型 [分母] [动画]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/百分比切割.htm",
+        "title": "百分比切割",
+        "evidenceLine": 97
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 6,
+      "snippet": "SLAVEDELMONHP ${1:数值} ${2:模式} ${3:嘲讽} ${4:目标类型}"
+    },
+    "SLAVEDELMONHPEX": {
+      "details": "仅在 QF 的 @SlaveAttack、@SlaveMagicAttack 内由宝宝对范围内合法目标造成切割伤害。",
+      "syntax": "SLAVEDELMONHPEX 数值 模式 嘲讽 中心 X Y 半径 目标类型 [分母] [动画] [怪物等级条件]",
+      "paramList": [
+        "数值",
+        "0 当前 HP 比例，1 固定值，2 最大 HP 比例。",
+        "1 只选择仍受嘲讽的怪物。",
+        "0 使用指定坐标，1 以受击者为中心且 X、Y 填 0。",
+        "X",
+        "Y",
+        "半径按格计算，0 仅中心格。",
+        "0 全部，1 人物，2 英雄，3 怪物。",
+        "分母 100～2147483647，默认 100。",
+        "1 播放切割动画，默认 0。",
+        "如 >50、<50、=50，省略或 =0 关闭筛选。"
+      ],
+      "params": "数值 模式 嘲讽 中心 X Y 半径 目标类型 [分母] [动画] [怪物等级条件]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/范围百分比切割.htm",
+        "title": "范围百分比切割",
+        "evidenceLine": 45
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 8,
+      "maxArgs": 11,
+      "snippet": "SLAVEDELMONHPEX ${1:数值} ${2:模式} ${3:嘲讽} ${4:中心} ${5:X} ${6:Y} ${7:半径} ${8:目标类型}"
+    },
+    "REMOVEPLAYERITEMS": {
+      "details": "警告！背包内所有匹配物品会整叠回收。身上范围还包括已开启的装备盒和时装首饰盒。",
+      "syntax": "REMOVEPLAYERITEMS 物品名 数据库IDX 匹配方式 范围",
+      "paramList": [
+        "物品名",
+        "0 只按名，非零须同时匹配名称与 IDX。",
+        "0 全名，1 可在末尾加 * 作前缀匹配。",
+        "0 背包和身上，1 仅背包，2 仅身上。"
+      ],
+      "params": "物品名 数据库IDX 匹配方式 范围",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/直接从身上回收物品.htm",
+        "title": "直接从身上回收物品",
+        "evidenceLine": 123
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 4
+    },
+    "SETPICKUPBLOCKED": {
+      "details": "1 禁止人物和宠物拾取金币、道具，原本直入包的掉落改为落地。0 恢复，重新登录后默认允许拾取。",
+      "syntax": "SETPICKUPBLOCKED 开关",
+      "paramList": [
+        "开关"
+      ],
+      "params": "开关",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/自动一键捡取物品.htm",
+        "title": "自动一键捡取物品",
+        "evidenceLine": 16
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "ADDCLIENTCONTROL": {
+      "details": "创建或更新客户端命名控件。省略回调使用 QF 的 @ControlClick_组件名。COMBO 选项从 0 编号，例如 @City 对应 @City_0。",
+      "syntax": "ADDCLIENTCONTROL 素材库 组件名|类型|父组件|默认图|按下图|X|Y|可移动|可点击|显示|标题|提示 [@点击标签]\nADDCLIENTCONTROL MODIFY 组件名|父组件|默认图|按下图|X|Y|可移动|标题 [素材库]\nADDCLIENTCONTROL VISIBLE 组件名|状态\nADDCLIENTCONTROL ENABLED 组件名|状态\nADDCLIENTCONTROL COMBO 组件名|父组件|初始标题|X|Y|宽度|显示边框|触发QF|显示提示|项目1#项目2 [@回调名]",
+      "paramList": [
+        "素材库",
+        "类型 0 窗口，1 按钮，2 文字。父组件 0 或 -1 表示主屏幕，先建父组件。",
+        "@点击标签"
+      ],
+      "params": "素材库 组件名|类型|父组件|默认图|按下图|X|Y|可移动|可点击|显示|标题|提示 [@点击标签]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/自定义按钮.html",
+        "title": "自定义按钮",
+        "evidenceLine": 55
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 3,
+      "parameterForms": [
+        {
+          "syntax": "ADDCLIENTCONTROL MODIFY 组件名|父组件|默认图|按下图|X|Y|可移动|标题 [素材库]",
+          "params": [
+            "MODIFY",
+            "组件名|父组件|默认图|按下图|X|Y|可移动|标题",
+            "[素材库]"
+          ],
+          "literal": {
+            "index": 0,
+            "value": "MODIFY"
+          }
+        },
+        {
+          "syntax": "ADDCLIENTCONTROL VISIBLE 组件名|状态",
+          "params": [
+            "VISIBLE",
+            "组件名|状态"
+          ],
+          "literal": {
+            "index": 0,
+            "value": "VISIBLE"
+          }
+        },
+        {
+          "syntax": "ADDCLIENTCONTROL ENABLED 组件名|状态",
+          "params": [
+            "ENABLED",
+            "组件名|状态"
+          ],
+          "literal": {
+            "index": 0,
+            "value": "ENABLED"
+          }
+        },
+        {
+          "syntax": "ADDCLIENTCONTROL COMBO 组件名|父组件|初始标题|X|Y|宽度|显示边框|触发QF|显示提示|项目1#项目2 [@回调名]",
+          "params": [
+            "COMBO",
+            "组件名|父组件|初始标题|X|Y|宽度|显示边框|触发QF|显示提示|项目1#项目2",
+            "[@回调名]"
+          ],
+          "literal": {
+            "index": 0,
+            "value": "COMBO"
+          }
+        }
+      ],
+      "snippet": "ADDCLIENTCONTROL ${1:素材库} ${2:组件名|类型|父组件|默认图|按下图|X|Y|可移动|可点击|显示|标题|提示}"
+    },
+    "GETDBIDXITEMFIELDVALUE": {
+      "details": "按物品数据库 IDX 读取字段。纯数字物品名请用 GETDBITEMFIELDVALUE。",
+      "syntax": "GETDBIDXITEMFIELDVALUE 数据库IDX 字段 输出变量",
+      "paramList": [
+        "从 0 起算的非负十进制整数或展开后的数值变量。",
+        "字段",
+        "输出变量"
+      ],
+      "params": "数据库IDX 字段 输出变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取物品数据库的字段值.htm",
+        "title": "获取物品数据库的字段值",
+        "evidenceLine": 9
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 3
+    },
+    "GETEQUIPSTAT": {
+      "details": "读取单件或全身装备统计，空槽返回 0，非法参数保留原值。全身星数用 GETEQUIPSTAT -1 14 0 N0。",
+      "syntax": "GETEQUIPSTAT 槽位 类型 序号 输出变量 [宝石数据库名]",
+      "paramList": [
+        "-1 汇总身上、自定义位和已开启的装备盒，含时装盒。",
+        "1～10 防御、魔防、攻击、魔法、道术各两项下限与上限。11～13 攻速、幸运、诅咒。14 星级，15 元素，16 镶嵌，17 自定义属性，18～23 准确、敏捷、体力恢复、魔法恢复、中毒躲避、中毒恢复，24 名字颜色，25 魔法躲避。",
+        "类型 1～13 时 0 原属性加极品，1 极品，2 原属性。星级填 0，元素 0～10，镶嵌 0 已开孔、1 宝石数、2 指定宝石数，自定义属性 0～39。",
+        "输出变量",
+        "只在类型 16 且序号 2 时填写。"
+      ],
+      "params": "槽位 类型 序号 输出变量 [宝石数据库名]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备属性值到变量.html",
+        "title": "获取身上装备属性值到变量",
+        "evidenceLine": 28
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 5,
+      "snippet": "GETEQUIPSTAT ${1:槽位} ${2:类型} ${3:序号} ${4:输出变量}"
+    },
+    "CHANGEABILITYGROUP": {
+      "details": "按组调整在线人物属性。不同组的同属性贡献相加，只在本次在线期间有效。",
+      "syntax": "CHANGEABILITYGROUP 分组编号 属性类型 操作符 数值",
+      "paramList": [
+        "编号 0～2147483647。",
+        "属性类型",
+        "支持 +、- 或 =。",
+        "非负整数，减法最低为 0。"
+      ],
+      "params": "分组编号 属性类型 操作符 数值",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/调整人物属性.html",
+        "title": "调整人物属性",
+        "evidenceLine": 60
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 4
+    },
+    "CLEARABILITYGROUP": {
+      "details": "清除本次在线期间指定组的属性贡献。",
+      "syntax": "CLEARABILITYGROUP 分组编号",
+      "paramList": [
+        "分组编号"
+      ],
+      "params": "分组编号",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/调整人物属性.html",
+        "title": "调整人物属性",
+        "evidenceLine": 61
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "SETLEVELUPMODE": {
+      "details": "设置经验升级模式，省略均按 0 处理。",
+      "syntax": "SETLEVELUPMODE [保持当前血量] [隐藏升级特效]",
+      "paramList": [
+        "1 不回复 HP，仍回复 MP。",
+        "1 本人与旁观者均隐藏升级特效，需配套客户端。"
+      ],
+      "params": "[保持当前血量] [隐藏升级特效]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/调整人物等级.htm",
+        "title": "调整人物等级",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 2,
+      "snippet": "SETLEVELUPMODE"
+    },
+    "FLUSHTEXTLIST": {
+      "details": "同步保存已载入的普通文本列表。* 写回全部待保存列表，INI 缓存不在范围内。",
+      "syntax": "FLUSHTEXTLIST 文件名",
+      "paramList": [
+        "文件名"
+      ],
+      "params": "文件名",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/高速 文件 读写 LoadFileToMemory.htm",
+        "title": "高速 文件 读写 LoadFileToMemory",
+        "evidenceLine": 36
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "UPDATENPCCOMPONENTS": {
+      "details": "更新 NPC 当前页组件。多个动作以英文逗号分隔并依次执行，未找到目标时继续，例如 #提示.HIDE,#详情.SHOW。",
+      "syntax": "UPDATENPCCOMPONENTS 动作列表",
+      "paramList": [
+        "动作列表"
+      ],
+      "params": "动作列表",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+        "title": "NPC对话框容器",
+        "evidenceLine": 563
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "CHECKMONAFFIX": {
+      "details": "用 M. 检查当前攻击目标。多个编号用英文逗号表示全部满足，用 | 表示任一满足。",
+      "syntax": "CHECKMONAFFIX 词缀编号",
+      "paramList": [
+        "词缀编号"
+      ],
+      "params": "词缀编号",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/怪物词缀系统使用说明.htm",
+        "title": "怪物词缀系统使用说明",
+        "evidenceLine": 231
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "CHECKMONAFFIXINFO": {
+      "details": "用 M. 检查当前攻击目标。检查怪物词缀信息，如 Tier >= 2。",
+      "syntax": "CHECKMONAFFIXINFO 字段 比较符 数值",
+      "paramList": [
+        "字段",
+        "比较符",
+        "数值"
+      ],
+      "params": "字段 比较符 数值",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/怪物词缀系统使用说明.htm",
+        "title": "怪物词缀系统使用说明",
+        "evidenceLine": 227
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 3
+    },
+    "CHECKKILLMONAFFIX": {
+      "details": "在击杀回调中直接使用，不加 M.。多个编号用英文逗号表示全部满足，用 | 表示任一满足。",
+      "syntax": "CHECKKILLMONAFFIX 词缀编号",
+      "paramList": [
+        "词缀编号"
+      ],
+      "params": "词缀编号",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/怪物词缀系统使用说明.htm",
+        "title": "怪物词缀系统使用说明",
+        "evidenceLine": 231
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "CHECKKILLMONAFFIXINFO": {
+      "details": "在击杀回调中直接使用，不加 M.。检查怪物词缀信息，如 Tier >= 2。",
+      "syntax": "CHECKKILLMONAFFIXINFO 字段 比较符 数值",
+      "paramList": [
+        "字段",
+        "比较符",
+        "数值"
+      ],
+      "params": "字段 比较符 数值",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/怪物词缀系统使用说明.htm",
+        "title": "怪物词缀系统使用说明",
+        "evidenceLine": 231
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 3
+    },
+    "GETMONAFFIX": {
+      "details": "用 M.GetMonAffix 0 Name S1 读取当前目标第一条词缀名称。",
+      "syntax": "GETMONAFFIX 索引 字段 输出变量",
+      "paramList": [
+        "索引",
+        "字段",
+        "输出变量"
+      ],
+      "params": "索引 字段 输出变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/怪物词缀系统使用说明.htm",
+        "title": "怪物词缀系统使用说明",
+        "evidenceLine": 230
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 3
+    },
+    "GETMONAFFIXINFO": {
+      "details": "用 M.GetMonAffixInfo Power N1 读取当前目标的词缀总强度。",
+      "syntax": "GETMONAFFIXINFO 字段 输出变量",
+      "paramList": [
+        "字段",
+        "输出变量"
+      ],
+      "params": "字段 输出变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/怪物词缀系统使用说明.htm",
+        "title": "怪物词缀系统使用说明",
+        "evidenceLine": 229
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "SETNPCOPTIONS": {
+      "details": "为父控件设置 NPC 附加页。正文可含空格和变量，交互跳 QF 的 @NPCOPTIONS_ 或 @ESP_NPCOPTIONS_ 标签。首行内联页格式为 $ATTACHWINDOW:父位置:X:Y$。",
+      "syntax": "SETNPCOPTIONS 父控件 开关 [正文]",
+      "paramList": [
+        "父控件",
+        "1 显示或替换，0 关闭。",
+        "正文"
+      ],
+      "params": "父控件 开关 [正文]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/添加NPC对话框.htm",
+        "title": "添加NPC对话框",
+        "evidenceLine": 125
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 3,
+      "snippet": "SETNPCOPTIONS ${1:父控件} ${2:1} ${3:正文}"
+    },
+    "SETITEMBEAM": {
+      "details": "0 隐藏物品光柱，1 取消隐藏。随角色内挂配置保存。",
+      "syntax": "SETITEMBEAM 开关",
+      "paramList": [
+        "开关"
+      ],
+      "params": "开关",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/物品光柱.htm",
+        "title": "物品光柱",
+        "evidenceLine": 11
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "SETBLADESTORM": {
+      "details": "为当前人物开启剑刃风暴，使用 M2 的默认风暴技能配置。",
+      "syntax": "SETBLADESTORM 伤害范围 风暴效果 是否旋转对象 攻击对象 伤害倍率 移动模式",
+      "paramList": [
+        "1 至人物视野格数。",
+        "0 初级，1 中级，2 高级，仅选择素材。",
+        "1 顺时针旋转可推动怪物，0 关闭。",
+        "0 人物和英雄，1 怪物，2 两类。",
+        "百分比 1～1000，100 为原威力。",
+        "0 只走，1 只跑，2 均可。"
+      ],
+      "params": "伤害范围 风暴效果 是否旋转对象 攻击对象 伤害倍率 移动模式",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义技能系统.html",
+        "title": "自定义技能系统",
+        "evidenceLine": 36
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 6,
+      "maxArgs": 6
+    },
+    "CLOSEBLADESTORM": {
+      "details": "关闭当前人物的剑刃风暴。",
+      "syntax": "CLOSEBLADESTORM",
+      "paramList": [],
+      "params": "",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义技能系统.html",
+        "title": "自定义技能系统",
+        "evidenceLine": 37
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 0
+    },
+    "GETCUSTOMITEMVALUE": {
+      "details": "读取装备自定义属性，后四个输出可从末尾依次省略。合法位置为空时所有指定输出写 0。",
+      "syntax": "GETCUSTOMITEMVALUE 装备位置 属性位置 数值变量 [颜色变量] [绑定类型变量] [显示位置变量] [百分比变量]",
+      "paramList": [
+        "人物可填 -1 读取当前 OK 框。",
+        "属性位置 0～39。",
+        "数值变量",
+        "颜色变量",
+        "绑定类型变量",
+        "显示位置变量",
+        "百分比变量"
+      ],
+      "params": "装备位置 属性位置 数值变量 [颜色变量] [绑定类型变量] [显示位置变量] [百分比变量]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义装备属性 自定义装备文本.html",
+        "title": "自定义装备属性 自定义装备文本",
+        "evidenceLine": 153
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 7,
+      "snippet": "GETCUSTOMITEMVALUE ${1:装备位置} ${2:属性位置} ${3:数值变量}"
+    },
+    "OPENINPUTBOX": {
+      "details": "先在当前页面声明弹窗，编号 0～999。确认时写入同号 S 变量并执行当前 NPC 的 @InPutString编号。",
+      "syntax": "OPENINPUTBOX @@InPutString编号",
+      "paramList": [
+        "@@InPutString编号"
+      ],
+      "params": "@@InPutString编号",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义输入.html",
+        "title": "自定义输入",
+        "evidenceLine": 17
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "GETCROSSPLAYERCOUNT": {
+      "details": "统计当前 M2 已完成登录的在线跨服真人。",
+      "syntax": "GETCROSSPLAYERCOUNT 数量变量",
+      "paramList": [
+        "数量变量"
+      ],
+      "params": "数量变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/角色跨区跨服功能.htm",
+        "title": "角色跨区跨服功能",
+        "evidenceLine": 73
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "GETCROSSPLAYERCOUNTBYREGION": {
+      "details": "按来源分区统计在线跨服真人。先配置 !Setup.txt 的 [CrossRegionIds] 映射。",
+      "syntax": "GETCROSSPLAYERCOUNTBYREGION 分区标识 数量变量",
+      "paramList": [
+        "分区标识",
+        "数量变量"
+      ],
+      "params": "分区标识 数量变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/角色跨区跨服功能.htm",
+        "title": "角色跨区跨服功能",
+        "evidenceLine": 74
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "RETURNALLCROSSPLAYERS": {
+      "details": "让当前 M2 全部在线跨服真人返回原服，优先使用跨服前坐标。",
+      "syntax": "RETURNALLCROSSPLAYERS",
+      "paramList": [],
+      "params": "",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/角色跨区跨服功能.htm",
+        "title": "角色跨区跨服功能",
+        "evidenceLine": 78
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 0
+    },
+    "CHECKCROSSSERVERONLINE": {
+      "details": "分区收到主区身份确认后通过，主区至少有一个已登记分区在线时通过。",
+      "syntax": "CHECKCROSSSERVERONLINE",
+      "paramList": [],
+      "params": "",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/跨服通讯 跨服喇叭.htm",
+        "title": "跨服通讯 跨服喇叭",
+        "evidenceLine": 13
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 0
+    },
+    "CHECKCOLLECT": {
+      "details": "判断点击的采集怪是否仍在同一地图且存活。",
+      "syntax": "CHECKCOLLECT",
+      "paramList": [],
+      "params": "",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/采集类怪物.htm",
+        "title": "采集类怪物",
+        "evidenceLine": 19
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 0
+    },
+    "KILLCOLLECT": {
+      "details": "移除当前采集怪，发奖前先用 CHECKCOLLECT 检查。",
+      "syntax": "KILLCOLLECT",
+      "paramList": [],
+      "params": "",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/采集类怪物.htm",
+        "title": "采集类怪物",
+        "evidenceLine": 19
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 0
+    },
+    "SETITEMDROPLIMIT": {
+      "details": "设置限爆总上限，保留已爆数。仅用于已登记物品，数量为非负整数。",
+      "syntax": "SETITEMDROPLIMIT 物品全名 数量",
+      "paramList": [
+        "物品全名",
+        "数量"
+      ],
+      "params": "物品全名 数量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/重读限爆MonDropLimitList.txt.htm",
+        "title": "重读限爆MonDropLimitList.txt",
+        "evidenceLine": 26
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "SETITEMDROPCOUNT": {
+      "details": "设置已爆数，填 0 清零。仅用于已登记物品，数量为非负整数。",
+      "syntax": "SETITEMDROPCOUNT 物品全名 数量",
+      "paramList": [
+        "物品全名",
+        "数量"
+      ],
+      "params": "物品全名 数量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/重读限爆MonDropLimitList.txt.htm",
+        "title": "重读限爆MonDropLimitList.txt",
+        "evidenceLine": 27
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "INCREASEITEMDROPLIMIT": {
+      "details": "增加限爆总上限，保留已爆数。仅用于已登记物品，数量为非负整数。",
+      "syntax": "INCREASEITEMDROPLIMIT 物品全名 数量",
+      "paramList": [
+        "物品全名",
+        "数量"
+      ],
+      "params": "物品全名 数量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/重读限爆MonDropLimitList.txt.htm",
+        "title": "重读限爆MonDropLimitList.txt",
+        "evidenceLine": 28
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "SETRECYCLEBONUS": {
+      "details": "调整回收收益加成，重新登录后清零。",
+      "syntax": "SETRECYCLEBONUS 类型 操作符 百分点",
+      "paramList": [
+        "1～7 元宝、金币、泡点、灵符、金刚石、荣誉、经验，ALL 或 0 全部。",
+        "= 覆盖，+ 增加，- 扣减。",
+        "百分点"
+      ],
+      "params": "类型 操作符 百分点",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/高效率装备回收.htm",
+        "title": "高效率装备回收",
+        "evidenceLine": 44
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 3
+    },
+    "REPAIRSTONE": {
+      "details": "将可修理的魔血石持久恢复至自身上限，遵守禁止修理设置。",
+      "syntax": "REPAIRSTONE 范围 [数据库IDX]",
+      "paramList": [
+        "0 当前宝石位，1 背包内全部。",
+        "可指定背包中要修理的魔血石 IDX。"
+      ],
+      "params": "范围 [数据库IDX]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/魔血石、气血石、幻魔石使用说明.htm",
+        "title": "魔血石、气血石、幻魔石使用说明",
+        "evidenceLine": 85
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 2,
+      "snippet": "REPAIRSTONE ${1:范围}"
+    },
+    "SETBLASTDAMAGE": {
+      "details": "在 @BlastHit 中修改本击暴击伤害，取最后一次有效值，原始值仍可读取。",
+      "syntax": "SETBLASTDAMAGE 数值",
+      "paramList": [
+        "0～9223372036854775807 的整数或数值变量。"
+      ],
+      "params": "数值",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/暴击触发.htm",
+        "title": "暴击触发",
+        "evidenceLine": 24
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "SETGUARANTEEDCRITCOUNT": {
+      "details": "本次在线有效。0 清除，1～2147483647 覆盖剩余次数。有效正伤害按目标分别扣次。",
+      "syntax": "SETGUARANTEEDCRITCOUNT 次数",
+      "paramList": [
+        "次数"
+      ],
+      "params": "次数",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/暴击触发.htm",
+        "title": "暴击触发",
+        "evidenceLine": 51
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "CREATEGROUP": {
+      "details": "创建队伍，多个队友名用 | 分隔。@StartGroup 中可用 CREATEGROUPFAIL 取消。",
+      "syntax": "CREATEGROUP 队员名列表",
+      "paramList": [
+        "队员名列表"
+      ],
+      "params": "队员名列表",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/组队时触发[!].htm",
+        "title": "组队时触发[!]",
+        "evidenceLine": 61
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "SETPHYSICALATTACKHOOK": {
+      "details": "本次在线期间启用 QF 的 @HookAttack。开启时填三个不同的 N 变量编号 0～99，回调内更改伤害变量可影响本击结算。",
+      "syntax": "SETPHYSICALATTACKHOOK 开关 [目标类型变量号] [技能ID变量号] [伤害变量号]\nSETPHYSICALATTACKHOOK 0",
+      "paramList": [
+        "1 开启并填写三个编号，0 单独关闭。",
+        "目标类型写入此编号。0 人物，1 英雄，2 其他。",
+        "接收技能 ID 的 N 变量编号。",
+        "接收本次伤害的 N 变量编号。"
+      ],
+      "params": "开关 [目标类型变量号] [技能ID变量号] [伤害变量号]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/被攻击掉血前触发.htm",
+        "title": "被攻击掉血前触发",
+        "evidenceLine": 16
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 4,
+      "parameterForms": [
+        {
+          "syntax": "SETPHYSICALATTACKHOOK 0",
+          "argumentCount": 1,
+          "params": [
+            "0 关闭当前钩子。"
+          ],
+          "literal": {
+            "index": 0,
+            "value": "0"
+          }
+        }
+      ],
+      "snippet": "SETPHYSICALATTACKHOOK ${1:1} ${2:目标类型变量号} ${3:技能ID变量号} ${4:伤害变量号}"
+    },
+    "SETMAGICATTACKHOOK": {
+      "details": "本次在线期间启用 QF 的 @HookMagic。开启时填三个不同的 N 变量编号 0～99，回调内更改伤害变量可影响本击结算。",
+      "syntax": "SETMAGICATTACKHOOK 开关 [目标类型变量号] [技能ID变量号] [伤害变量号]\nSETMAGICATTACKHOOK 0",
+      "paramList": [
+        "1 开启并填写三个编号，0 单独关闭。",
+        "目标类型写入此编号。0 人物，1 英雄，2 其他。",
+        "接收技能 ID 的 N 变量编号。",
+        "接收本次伤害的 N 变量编号。"
+      ],
+      "params": "开关 [目标类型变量号] [技能ID变量号] [伤害变量号]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/被攻击掉血前触发.htm",
+        "title": "被攻击掉血前触发",
+        "evidenceLine": 28
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 4,
+      "parameterForms": [
+        {
+          "syntax": "SETMAGICATTACKHOOK 0",
+          "argumentCount": 1,
+          "params": [
+            "0 关闭当前钩子。"
+          ],
+          "literal": {
+            "index": 0,
+            "value": "0"
+          }
+        }
+      ],
+      "snippet": "SETMAGICATTACKHOOK ${1:1} ${2:目标类型变量号} ${3:技能ID变量号} ${4:伤害变量号}"
+    },
+    "SETPHYSICALSTRUCKHOOK": {
+      "details": "本次在线期间启用 QF 的 @HookStruck。开启时填三个不同的 N 变量编号 0～99，回调内更改伤害变量可影响本击结算。",
+      "syntax": "SETPHYSICALSTRUCKHOOK 开关 [攻击者类型变量号] [技能ID变量号] [伤害变量号]\nSETPHYSICALSTRUCKHOOK 0",
+      "paramList": [
+        "1 开启并填写三个编号，0 单独关闭。",
+        "攻击者类型写入此编号。0 人物，1 英雄，2 其他。",
+        "接收技能 ID 的 N 变量编号。",
+        "接收本次伤害的 N 变量编号。"
+      ],
+      "params": "开关 [攻击者类型变量号] [技能ID变量号] [伤害变量号]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/被攻击掉血前触发.htm",
+        "title": "被攻击掉血前触发",
+        "evidenceLine": 40
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 4,
+      "parameterForms": [
+        {
+          "syntax": "SETPHYSICALSTRUCKHOOK 0",
+          "argumentCount": 1,
+          "params": [
+            "0 关闭当前钩子。"
+          ],
+          "literal": {
+            "index": 0,
+            "value": "0"
+          }
+        }
+      ],
+      "snippet": "SETPHYSICALSTRUCKHOOK ${1:1} ${2:攻击者类型变量号} ${3:技能ID变量号} ${4:伤害变量号}"
+    },
+    "SETMAGICSTRUCKHOOK": {
+      "details": "本次在线期间启用 QF 的 @HookMagicStruck。开启时填三个不同的 N 变量编号 0～99，回调内更改伤害变量可影响本击结算。",
+      "syntax": "SETMAGICSTRUCKHOOK 开关 [攻击者类型变量号] [技能ID变量号] [伤害变量号]\nSETMAGICSTRUCKHOOK 0",
+      "paramList": [
+        "1 开启并填写三个编号，0 单独关闭。",
+        "攻击者类型写入此编号。0 人物，1 英雄，2 其他。",
+        "接收技能 ID 的 N 变量编号。",
+        "接收本次伤害的 N 变量编号。"
+      ],
+      "params": "开关 [攻击者类型变量号] [技能ID变量号] [伤害变量号]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/被攻击掉血前触发.htm",
+        "title": "被攻击掉血前触发",
+        "evidenceLine": 52
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 4,
+      "parameterForms": [
+        {
+          "syntax": "SETMAGICSTRUCKHOOK 0",
+          "argumentCount": 1,
+          "params": [
+            "0 关闭当前钩子。"
+          ],
+          "literal": {
+            "index": 0,
+            "value": "0"
+          }
+        }
+      ],
+      "snippet": "SETMAGICSTRUCKHOOK ${1:1} ${2:攻击者类型变量号} ${3:技能ID变量号} ${4:伤害变量号}"
+    },
+    "CHECKMAPGUILDMEMBERLIMIT": {
+      "details": "目标地图实例的同行会在线存活真人数严格小于上限时通过，无行会直接通过。",
+      "syntax": "CHECKMAPGUILDMEMBERLIMIT 地图编号 人数上限",
+      "paramList": [
+        "地图编号",
+        "人数上限"
+      ],
+      "params": "地图编号 人数上限",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/脚本检测命令/检查地图中的人物是否属于同一个行会.htm",
+        "title": "检查地图中的人物是否属于同一个行会",
+        "evidenceLine": 42
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "CHECKITEMDURACOUNT": {
+      "details": "按物品全名检测背包数量。叠加物按实际件数统计，以堆容量判断满堆。",
+      "syntax": "CHECKITEMDURACOUNT 物品名称 满持久标志 比较符 数量",
+      "paramList": [
+        "物品名称",
+        "1 满持久，0 未满。",
+        "支持 >、<、= 和 >=。",
+        "数量"
+      ],
+      "params": "物品名称 满持久标志 比较符 数量",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/脚本检测命令/检测人物包裹物品checkitem.htm",
+        "title": "检测人物包裹物品checkitem",
+        "evidenceLine": 55
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 4
+    },
+    "QUERYMAPTARGETS": {
+      "details": "按完整名称查同图目标。五组独立的 S$ 前缀从 _0 开始写入，坐标也支持 N$。只读取下标小于本次数量的结果。参数错误保留原输出。",
+      "syntax": "QUERYMAPTARGETS 地图号 类型 上限 名称 地图名前缀 地图号前缀 对象名前缀 X前缀 Y前缀 数量变量",
+      "paramList": [
+        "地图号",
+        "0 在线玩家，1 存活怪物。",
+        "0 不限，正数限制返回条数。",
+        "名称",
+        "地图名前缀",
+        "地图号前缀",
+        "对象名前缀",
+        "X前缀",
+        "Y前缀",
+        "本次实际匹配数量。"
+      ],
+      "params": "地图号 类型 上限 名称 地图名前缀 地图号前缀 对象名前缀 X前缀 Y前缀 数量变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/脚本检测命令/获取地图怪物坐标.htm",
+        "title": "获取地图怪物坐标",
+        "evidenceLine": 37
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 10,
+      "maxArgs": 10
+    },
+    "TAKEDURAITEM": {
+      "details": "从背包扣除匹配的物品。不足时仅扣实际件数，固定奖励应先检测数量。",
+      "syntax": "TAKEDURAITEM 物品名称 满持久标志 数量",
+      "paramList": [
+        "物品名称",
+        "1 满持久，0 未满。",
+        "扣除件数，0 不扣。"
+      ],
+      "params": "物品名称 满持久标志 数量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/部分脚本实例/检测回收聚灵珠.htm",
+        "title": "检测回收聚灵珠",
+        "evidenceLine": 44
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 3
+    },
+    "SORTSTRING": {
+      "details": "按完整分隔符切分，忽略空项，保留重复。全为 32 位整数时按数值排，否则按文本排。",
+      "syntax": "SORTSTRING 源文本 分隔符 结果文本变量 排序方向 [末尾分隔符]",
+      "paramList": [
+        "源文本",
+        "分隔符",
+        "结果文本变量",
+        "0 升序，1 降序。",
+        "非空结果默认保留一个末尾分隔符，填 0 省略。"
+      ],
+      "params": "源文本 分隔符 结果文本变量 排序方向 [末尾分隔符]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/多元数组、元素变量.htm",
+        "title": "多元数组、元素变量",
+        "evidenceLine": 272
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 5,
+      "snippet": "SORTSTRING ${1:源文本} ${2:分隔符} ${3:结果文本变量} ${4:排序方向}"
+    },
+    "SETONTIMER": {
+      "details": "启动秒级个人定时器，触发 QManage 的 @OnTimer编号。再次启动同号会重新计时。",
+      "syntax": "SETONTIMER 编号 秒数 [换图停止]",
+      "paramList": [
+        "编号 0～255。",
+        "间隔 0～4294967 秒。0 可能频繁执行，停表请用 SETOFFTIMER。",
+        "1 成功离开启动地图时停止，0 或省略表示跨图继续。"
+      ],
+      "params": "编号 秒数 [换图停止]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/个人定时器.htm",
+        "title": "个人定时器",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 3,
+      "snippet": "SETONTIMER ${1:编号} ${2:秒数}"
+    },
+    "SETONTIMEREX": {
+      "details": "启动毫秒级个人定时器。默认触发 QManage 的 @OnTimerEx编号。填 QF 对应 QFunction 的 @_@OnTimerEx编号，与 QManage 同号独立。启动和停止时都要填 QF。",
+      "syntax": "SETONTIMEREX 编号 间隔毫秒 [次数] [换图停止] [QF]",
+      "paramList": [
+        "编号 0～30。",
+        "间隔 1～2147483647 毫秒，受服务器调度影响。",
+        "省略或 0 无限循环，正数 1～65535。",
+        "1 成功离开启动地图时停止，0 或省略表示跨图继续。",
+        "填 QF 对应 QFunction 的 @_@OnTimerEx编号，与 QManage 同号独立。启动和停止时都要填 QF。"
+      ],
+      "params": "编号 间隔毫秒 [次数] [换图停止] [QF]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/毫秒级个人定时器.html",
+        "title": "毫秒级个人定时器",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 5,
+      "snippet": "SETONTIMEREX ${1:编号} ${2:间隔毫秒}"
+    },
+    "SETOFFTIMEREX": {
+      "details": "停止个人毫秒定时器。默认停止 QManage 同号定时器。填 QF 对应 QFunction 的 @_@OnTimerEx编号，与 QManage 同号独立。启动和停止时都要填 QF。",
+      "syntax": "SETOFFTIMEREX 编号 [QF]",
+      "paramList": [
+        "编号 0～30。",
+        "填 QF 对应 QFunction 的 @_@OnTimerEx编号，与 QManage 同号独立。启动和停止时都要填 QF。"
+      ],
+      "params": "编号 [QF]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/毫秒级个人定时器.html",
+        "title": "毫秒级个人定时器",
+        "evidenceLine": 9
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 2,
+      "snippet": "SETOFFTIMEREX ${1:编号}"
+    },
+    "GETUPGRADECOUNT": {
+      "details": "读取有效穿戴槽位的强化次数，空槽返回 0。整身汇总可用 <$UPGRADECOUNT>。",
+      "syntax": "GETUPGRADECOUNT 槽位 输出变量",
+      "paramList": [
+        "仅有效穿戴槽位。指令 30～41 对应常量 UPGRADECOUNT19～30。",
+        "输出变量"
+      ],
+      "params": "槽位 输出变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "CHANGEMODEEX": {
+      "details": "改变人物特殊状态。模式 1～36。31 暂未开放，32 隔位野蛮，33 增强火墙，34 全屏灵魂火符，35 超级逐日，36 超级开天。",
+      "syntax": "CHANGEMODEEX 模式 秒数 [附加值1] [附加值2]",
+      "paramList": [
+        "模式 1～36。31 暂未开放，32 隔位野蛮，33 增强火墙，34 全屏灵魂火符，35 超级逐日，36 超级开天。",
+        "通常填 0～2147483647 秒，0 取消普通限时状态。模式 32 填 -1 关闭，0 本次在线持续生效，正数为有效秒数。禁锢另有专用规则。",
+        "按模式解释。32 允许间隔空格数 0～3，33 火墙总堆数 6～225。",
+        "依模式表示持续时间、比例、药品类型或免疫等级。"
+      ],
+      "params": "模式 秒数 [附加值1] [附加值2]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/改变用户模式[!].htm",
+        "title": "改变用户模式[!]",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 4,
+      "snippet": "CHANGEMODEEX ${1:模式} ${2:秒数}"
+    },
+    "CHECKCHANGEMODEEX": {
+      "details": "检查指定模式是否生效，11 为禁锢模式计时。",
+      "syntax": "CHECKCHANGEMODEEX 模式编号",
+      "paramList": [
+        "模式 1～36。31 暂未开放，32 隔位野蛮，33 增强火墙，34 全屏灵魂火符，35 超级逐日，36 超级开天。"
+      ],
+      "params": "模式编号",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/改变用户模式[!].htm",
+        "title": "改变用户模式[!]",
+        "evidenceLine": 185
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "CLEARVAR": {
+      "details": "从起始变量连续重置指定数量的变量，可指定数值或文本默认值。",
+      "syntax": "CLEARVAR 起始变量 数量 [默认值]",
+      "paramList": [
+        "起始变量",
+        "数量",
+        "默认值"
+      ],
+      "params": "起始变量 数量 [默认值]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/清空变量.html",
+        "title": "清空变量",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 3,
+      "snippet": "CLEARVAR ${1:起始变量} ${2:数量}"
+    },
+    "GIVE": {
+      "details": "发放物品。常规写法第 6 项可填 QF 的 @_@ 回调，第 3～5 项可用 - 占位。指定来源时使用 GIVE 物品名 数量 SOURCE 类型 地图显示名 怪物名或活动名。",
+      "syntax": "GIVE 物品名 [数量] [属性或SOURCE] [附加属性或类型] [新名称或地图显示名] [回调或来源名] [人物名] [日期] [时间] [每份数量或当前持久]\nGIVE 物品名 数量 属性 附加属性 新名称 @_@回调\nGIVE 物品名 数量 SOURCE 类型 地图显示名 怪物名或活动名 [人物名] [日期] [时间] [每份数量或当前持久]",
+      "paramList": [
+        "物品名",
+        "数量",
+        "物品属性，或填 SOURCE 开启来源格式。",
+        "附加属性。SOURCE 下 5 怪物掉落、11 自定义活动。",
+        "新名称。SOURCE 下为地图显示名。",
+        "常规格式为 QF 的 @_@ 标签。SOURCE 下为怪物名或活动名。",
+        "SOURCE 专用，默认接收者，可用 %s。",
+        "SOURCE 专用，默认服务器日期，格式 yyyy-mm-dd。",
+        "SOURCE 专用，默认服务器时间，格式 hh:mm:ss。",
+        "SOURCE 专用，叠加物按份数乘每份数量计算。"
+      ],
+      "params": "物品名 [数量] [属性或SOURCE] [附加属性或类型] [新名称或地图显示名] [回调或来源名] [人物名] [日期] [时间] [每份数量或当前持久]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/扩展GIVE命令.html",
+        "title": "扩展GIVE命令",
+        "evidenceLine": 4
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 10,
+      "snippet": "GIVE ${1:物品名} ${2:数量}",
+      "parameterForms": [
+        {
+          "syntax": "GIVE 物品名 数量 SOURCE 类型 地图显示名 怪物名或活动名 [人物名] [日期] [时间] [每份数量或当前持久]",
+          "params": [
+            "物品名",
+            "数量",
+            "SOURCE",
+            "类型",
+            "地图显示名",
+            "怪物名或活动名",
+            "[人物名]",
+            "[日期]",
+            "[时间]",
+            "[每份数量或当前持久]"
+          ],
+          "literal": {
+            "index": 2,
+            "value": "SOURCE"
+          }
+        },
+        {
+          "syntax": "GIVE 物品名 数量 属性 附加属性 新名称 @_@回调",
+          "argumentCount": 6,
+          "params": [
+            "物品名",
+            "数量",
+            "属性",
+            "附加属性",
+            "新名称",
+            "@_@回调"
+          ]
+        }
+      ]
+    },
+    "REPAIRALL": {
+      "details": "警告！#IF 中成功时立即扣金币并修理，切勿重复扣费。失败时保留原输出。",
+      "syntax": "REPAIRALL [修理件数输出] [费用输出] [范围]",
+      "paramList": [
+        "成功后写入件数。",
+        "成功后写入本次费用。",
+        "0 或省略为原范围，1 增加已开启的时装神佑盒 53～64 及首饰盒 65～70，需填写前两项。"
+      ],
+      "params": "[修理件数输出] [费用输出] [范围]",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/特修身上装备.htm",
+        "title": "特修身上装备",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 3,
+      "snippet": "REPAIRALL"
+    },
+    "CHANGEMONEY": {
+      "details": "设置或增加只作用于指定货币，减少按范围扣至 0。",
+      "syntax": "CHANGEMONEY 货币名称 操作符 值 [扣款范围]",
+      "paramList": [
+        "货币名称",
+        "= 设置，+ 增加，- 减少。",
+        "值",
+        "减款时 0 或省略按绑定组顺序扣，1 只扣指定币。"
+      ],
+      "params": "货币名称 操作符 值 [扣款范围]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义货币.html",
+        "title": "自定义货币",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 4,
+      "snippet": "CHANGEMONEY ${1:货币名称} ${2:操作符} ${3:值}"
+    },
+    "CHECKBINDMONEY": {
+      "details": "检查可用余额是否大于或等于检测值。",
+      "syntax": "CHECKBINDMONEY 货币名称 检测值 [范围]",
+      "paramList": [
+        "货币名称",
+        "检测值",
+        "0 或省略按绑定组汇总，1 仅检查指定币。"
+      ],
+      "params": "货币名称 检测值 [范围]",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义货币.html",
+        "title": "自定义货币",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 3,
+      "snippet": "CHECKBINDMONEY ${1:货币名称} ${2:检测值}"
+    },
+    "GETBINDMONEY": {
+      "details": "读取指定货币的绑定组总额。",
+      "syntax": "GETBINDMONEY 货币名称 输出变量",
+      "paramList": [
+        "货币名称",
+        "输出变量"
+      ],
+      "params": "货币名称 输出变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义货币.html",
+        "title": "自定义货币",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "DECBINDMONEY": {
+      "details": "按绑定组扣款，余额不足时不扣。",
+      "syntax": "DECBINDMONEY 货币名称 数量",
+      "paramList": [
+        "货币名称",
+        "数量"
+      ],
+      "params": "货币名称 数量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义货币.html",
+        "title": "自定义货币",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "CSVOPENCACHE": {
+      "details": "载入 CSV。显式缓存可配合 CACHE 与 CSVSAVECACHE 使用。按键查询时指定字母列。",
+      "syntax": "CSVOPENCACHE 文件 [加载方式或键列] [表头行]",
+      "paramList": [
+        "文件",
+        "0 重新载入会丢弃未保存改动，1 已载入则保留。按键查询可填 A、B、AA 等列。",
+        "按键查询时表头行从 1 开始，默认 1。"
+      ],
+      "params": "文件 [加载方式或键列] [表头行]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/CSV表格读取.htm",
+        "title": "CSV表格读取",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 3,
+      "snippet": "CSVOPENCACHE ${1:文件}"
+    },
+    "SORTLIST": {
+      "details": "排序列表，L$ 与 GL$ 可互为源和目标，名称不同时保留源列表。",
+      "syntax": "SORTLIST 源列表 目标列表 排序方式 排序依据 [分段分隔符] [取第几段]",
+      "paramList": [
+        "源列表",
+        "目标列表",
+        "排序方式",
+        "排序依据",
+        "分段分隔符",
+        "取第几段"
+      ],
+      "params": "源列表 目标列表 排序方式 排序依据 [分段分隔符] [取第几段]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/多元数组、元素变量.htm",
+        "title": "多元数组、元素变量",
+        "evidenceLine": 21
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 6,
+      "snippet": "SORTLIST ${1:源列表} ${2:目标列表} ${3:排序方式} ${4:排序依据}"
+    },
+    "SPLITTOLIST": {
+      "details": "将字符串拆成列表，忽略空项。",
+      "syntax": "SPLITTOLIST 字符串 分隔符 目标列表 [模式]",
+      "paramList": [
+        "字符串",
+        "分隔符",
+        "目标列表",
+        "模式 1 按完整分隔串拆分，省略时沿用原规则。"
+      ],
+      "params": "字符串 分隔符 目标列表 [模式]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/多元数组、元素变量.htm",
+        "title": "多元数组、元素变量",
+        "evidenceLine": 30
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 4,
+      "snippet": "SPLITTOLIST ${1:字符串} ${2:分隔符} ${3:目标列表}"
+    },
+    "MESSAGEBOX": {
+      "details": "显示消息框。正文可用 <Text:文字|备注:X:Y{FCOLOR=251}>，* 居中，*-12 表示居中偏移。确认与取消标签写在文本之外。",
+      "syntax": "MESSAGEBOX 提示信息 [@确认标签] [@取消标签]",
+      "paramList": [
+        "提示信息",
+        "@确认标签",
+        "@取消标签"
+      ],
+      "params": "提示信息 [@确认标签] [@取消标签]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/扩展MessageBox.html",
+        "title": "扩展MessageBox",
+        "evidenceLine": 4
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "snippet": "MESSAGEBOX ${1:提示信息}"
+    },
+    "CHANGECUSTOMITEMTEXT": {
+      "details": "修改装备自定义文字，可嵌入图片，例如 {img:12:0}周年纪念。",
+      "syntax": "CHANGECUSTOMITEMTEXT 装备位置 文字内容",
+      "paramList": [
+        "装备位置",
+        "文字内容"
+      ],
+      "params": "装备位置 文字内容",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 42
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "TAKEMINE": {
+      "details": "扣除匹配物品，不足时可能只扣部分。检测和扣除时须使用同一对象及类型。",
+      "syntax": "TAKEMINE 物品名称 数量 品质 [StdMode]",
+      "paramList": [
+        "物品名称",
+        "数量",
+        "品质",
+        "省略或 0 只按矿石 43 处理，聚灵珠必须指定 49。"
+      ],
+      "params": "物品名称 数量 品质 [StdMode]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/脚本检测命令/检测物品纯度.htm",
+        "title": "检测物品纯度",
+        "evidenceLine": 11
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 4,
+      "snippet": "TAKEMINE ${1:物品名称} ${2:数量} ${3:品质}"
+    },
+    "RECOVERITEMBYLIST": {
+      "details": "执行一次装备回收。ACTIVE 需已开启 BackpackRecovery 1。开启序号控制时只处理已激活组，否则所有配置组均可参与。",
+      "syntax": "RECOVERITEMBYLIST [组号或ACTIVE]",
+      "paramList": [
+        "组号或ACTIVE"
+      ],
+      "params": "[组号或ACTIVE]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/高效率装备回收.htm",
+        "title": "高效率装备回收",
+        "evidenceLine": 9
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 1,
+      "snippet": "RECOVERITEMBYLIST"
+    },
+    "CHANGEMONABILITY": {
+      "details": "记录怪物属性变化，用 RECALCMONABILITY 刷新。CLEAR 清空暂存，STAGE 暂存调整后可用 STAGED 应用。",
+      "syntax": "CHANGEMONABILITY 地图 怪物名 属性 运算符 数值 百分比标记 [X] [Y] [范围]\nCHANGEMONABILITY CLEAR\nCHANGEMONABILITY STAGE 属性 运算符 数值 百分比标记",
+      "paramList": [
+        "self 当前地图。",
+        "* 所有怪物。",
+        "属性",
+        "运算符",
+        "数值",
+        "0 点数，1 百分比。",
+        "X",
+        "Y",
+        "范围"
+      ],
+      "params": "地图 怪物名 属性 运算符 数值 百分比标记 [X] [Y] [范围]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/修改地图内怪物属性.htm",
+        "title": "修改地图内怪物属性",
+        "evidenceLine": 7
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 9,
+      "parameterForms": [
+        {
+          "syntax": "CHANGEMONABILITY CLEAR",
+          "argumentCount": 1,
+          "params": [
+            "CLEAR"
+          ],
+          "literal": {
+            "index": 0,
+            "value": "CLEAR"
+          }
+        },
+        {
+          "syntax": "CHANGEMONABILITY STAGE 属性 运算符 数值 百分比标记",
+          "argumentCount": 5,
+          "params": [
+            "STAGE",
+            "属性",
+            "运算符",
+            "数值",
+            "百分比标记"
+          ],
+          "literal": {
+            "index": 0,
+            "value": "STAGE"
+          }
+        }
+      ],
+      "snippet": "CHANGEMONABILITY ${1:地图} ${2:怪物名} ${3:属性} ${4:运算符} ${5:数值} ${6:百分比标记}"
+    },
+    "RECALCMONABILITY": {
+      "details": "重算怪物属性。应用 STAGE 暂存时写 地图 怪物名 X Y 范围 0 最多数量 STAGED。",
+      "syntax": "RECALCMONABILITY 地图 怪物名 [X] [Y] [范围] [血蓝刷新模式] [最多数量] [STAGED]",
+      "paramList": [
+        "地图",
+        "怪物名",
+        "X",
+        "Y",
+        "范围",
+        "省略或 0 刷新当前血蓝，非零跳过血蓝刷新。",
+        "省略或 -1 为所有匹配怪物，0 跳过。",
+        "STAGED"
+      ],
+      "params": "地图 怪物名 [X] [Y] [范围] [血蓝刷新模式] [最多数量] [STAGED]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/修改地图内怪物属性.htm",
+        "title": "修改地图内怪物属性",
+        "evidenceLine": 7
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 8,
+      "snippet": "RECALCMONABILITY ${1:地图} ${2:怪物名}"
+    },
+    "DOTAUNT": {
+      "details": "嘲讽范围内的目标。",
+      "syntax": "DOTAUNT 搜索范围 最低等级或最低|最高 [对象模式] [移动方式] [跳过已有目标] [偏移范围] [最小距离] [最大数量]",
+      "paramList": [
+        "搜索范围",
+        "最低等级或最低|最高",
+        "对象模式",
+        "移动方式",
+        "跳过已有目标",
+        "偏移范围",
+        "排除距离小于此值的内圈，包含边界。",
+        "成功嘲讽的最大数量，0 或省略不限。"
+      ],
+      "params": "搜索范围 最低等级或最低|最高 [对象模式] [移动方式] [跳过已有目标] [偏移范围] [最小距离] [最大数量]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/吸怪引怪嘲讽.htm",
+        "title": "吸怪引怪嘲讽",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 8,
+      "snippet": "DOTAUNT ${1:搜索范围} ${2:最低等级或最低|最高}"
+    },
+    "SKILLDISTORTION": {
+      "details": "设置指定技能空气扰动。922G 更新记录仅列命令名，当前手册缺少参数专题。",
+      "syntax": "SKILLDISTORTION",
+      "params": "",
+      "paramList": [],
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "completionVerified": false,
+      "completionEnabled": true,
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 80
+      }
+    },
+    "GETDICTMINVALUE": {
+      "details": "读取字典中最小的数字条目，支持有符号 64 位整数及负数。全为文本时返回空键名和 0。",
+      "syntax": "GETDICTMINVALUE 字典 键名变量 数值变量",
+      "paramList": [
+        "字典",
+        "键名变量",
+        "大整数结果可用 N0～999 或 G0～999。Win32 引擎的 N$ 命名变量仅支持 32 位，可能截断。"
+      ],
+      "params": "字典 键名变量 数值变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/键值对字典.htm",
+        "title": "键值对字典",
+        "evidenceLine": 37
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 3
+    },
+    "GETDICTMAXVALUE": {
+      "details": "读取字典中最大的数字条目，支持有符号 64 位整数及负数。全为文本时返回空键名和 0。",
+      "syntax": "GETDICTMAXVALUE 字典 键名变量 数值变量",
+      "paramList": [
+        "字典",
+        "键名变量",
+        "大整数结果可用 N0～999 或 G0～999。Win32 引擎的 N$ 命名变量仅支持 32 位，可能截断。"
+      ],
+      "params": "字典 键名变量 数值变量",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/键值对字典.htm",
+        "title": "键值对字典",
+        "evidenceLine": 37
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 3
+    },
+    "CHECKDICTALLDIGIT": {
+      "details": "判断所有条目是否均为数字，支持负数。此条件不保证字典非空，也不检查整数是否越界。",
+      "syntax": "CHECKDICTALLDIGIT 字典",
+      "paramList": [
+        "字典"
+      ],
+      "params": "字典",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/键值对字典.htm",
+        "title": "键值对字典",
+        "evidenceLine": 37
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 1,
+      "maxArgs": 1
+    },
+    "GETDICTITEMS": {
+      "details": "导出字典键或值，顺序不保证。",
+      "syntax": "GETDICTITEMS 字典 导出类型 目标",
+      "paramList": [
+        "字典",
+        "0 导出键，1 导出值。",
+        "完整 L$ 或 GL$ 列表按条目写入，保留逗号、空值和重复值。字符串变量用逗号连接。"
+      ],
+      "params": "字典 导出类型 目标",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/键值对字典.htm",
+        "title": "键值对字典",
+        "evidenceLine": 42
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 3
+    },
+    "COPYFILE": {
+      "details": "警告！FILES 批量处理指定目录内所有普通文件，跳过子目录和文件链接。批量复制需指定源、目标目录和复制方式。",
+      "syntax": "COPYFILE 源文件 目标文件 [复制方式] [FILES]",
+      "paramList": [
+        "源文件",
+        "目标文件",
+        "0 覆盖同名目标，1 保留已有目标。单文件默认 0。",
+        "FILES 批量复制，沿用原文件名。"
+      ],
+      "params": "源文件 目标文件 [复制方式] [FILES]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/复制文件.htm",
+        "title": "复制文件",
+        "evidenceLine": 8
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 4,
+      "snippet": "COPYFILE ${1:源文件} ${2:目标文件}"
+    },
+    "ADDDLG": {
+      "details": "创建附加 NPC 对话框，支持多段带参数的 <&TEXT>。",
+      "syntax": "ADDDLG 编号 WIL 图片 可移动 界面坐标 文字偏移 创建位置 QF字段 上级参数 分组参数",
+      "paramList": [
+        "对话框编号(1-100)",
+        "WIL序号或补丁名",
+        "图片编号",
+        "可移动(0/1)",
+        "界面X:界面Y",
+        "文字偏移X:文字偏移Y",
+        "附着位置。48 宠物界面，49 宠物背包，父窗口隐藏时内容一并隐藏。",
+        "QF触发字段",
+        "上级移动:刷新坐标",
+        "分组ID:显示模式:方向:离开关闭:延时"
+      ],
+      "params": "编号 WIL 图片 可移动 界面坐标 文字偏移 创建位置 QF字段 上级参数 分组参数",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/添加NPC对话框.htm",
+        "title": "添加NPC对话框",
+        "evidenceLine": 7
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "maxArgs": 10
     }
   },
   "saySnippets": [
@@ -10339,9 +12938,10 @@
       "snippet": "<&IMGEX:${1:WIL序号}:${2:默认图片}:${3:移入图片}:${4:按下图片}:${5:X}:${6:Y}>",
       "description": "显示三态按钮图片。加 & 使用绝对坐标，未加 & 时使用排版偏移。",
       "source": {
-        "page": "游戏引擎反外挂系统/游戏功能详解/脚本中使用图标功能[!].htm",
-        "title": "脚本中使用图标功能[!]",
-        "revision": "2026-11-25"
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+        "title": "NPC对话框容器",
+        "evidenceLine": 602
       },
       "markupAliases": [
         "<IMGEX"
@@ -10367,7 +12967,7 @@
           "description": "纵向坐标。加 & 时为绝对坐标，否则为排版偏移，单位像素。"
         },
         {
-          "description": "要提交的输入框 ID 列表，用逗号分隔。 不用时可留空。"
+          "description": "提交的输入框编号，多个用英文逗号分隔。图片按钮填 * 提交全部，省略则不提交。"
         },
         {
           "description": "图片文字标题，写作 标题名称,X,Y,文字颜色#。不写结束符 # 时按旧输入框检查参数处理。"
@@ -10479,9 +13079,10 @@
       "snippet": "<&TEXT:${1:内容}:${2:X}:${3:Y}{FCOLOR=${4:251}}>",
       "description": "显示文字。加 & 使用绝对坐标，未加 & 时使用排版偏移。",
       "source": {
-        "page": "游戏引擎反外挂系统/游戏功能详解/设置NPC文字坐标.htm",
-        "title": "设置NPC文字坐标",
-        "revision": "2026-11-25"
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+        "title": "NPC对话框容器",
+        "evidenceLine": 602
       },
       "markupAliases": [
         "<TEXT"
@@ -10501,7 +13102,7 @@
           "description": "纵向坐标。加 & 时为绝对坐标，否则为排版偏移，单位像素。 * 表示居中，*-20 表示居中后上移 20。"
         },
         {
-          "description": "要提交的输入框 ID 列表，用逗号分隔。"
+          "description": "提交的输入框编号，多个用英文逗号分隔。文字按钮省略编号提交同窗全部输入框。"
         },
         {
           "description": "文字前景色。支持 0～255、#RRGGBB、$BBGGRR。"
@@ -10547,9 +13148,10 @@
       "snippet": "<&TEXT:${1:内容}:${2:X}:${3:Y}{FCOLOR=${4:251}}/@${5:标签}>",
       "description": "显示可点击文字。加 & 使用绝对坐标，未加 & 时使用排版偏移。",
       "source": {
-        "page": "游戏引擎反外挂系统/游戏功能详解/设置NPC文字坐标.htm",
-        "title": "设置NPC文字坐标",
-        "revision": "2026-11-25"
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+        "title": "NPC对话框容器",
+        "evidenceLine": 602
       },
       "markupAliases": [
         "<TEXT"
@@ -10569,7 +13171,7 @@
           "description": "纵向坐标。加 & 时为绝对坐标，否则为排版偏移，单位像素。 * 表示居中，*-20 表示居中后上移 20。"
         },
         {
-          "description": "要提交的输入框 ID 列表，用逗号分隔。"
+          "description": "提交的输入框编号，多个用英文逗号分隔。文字按钮省略编号提交同窗全部输入框。"
         },
         {
           "description": "文字前景色。支持 0～255、#RRGGBB、$BBGGRR。"
@@ -10639,7 +13241,7 @@
           "description": "背景图。0 关闭，1 使用必备补丁第 47 张，大于 1 时使用指定图片。"
         },
         {
-          "description": "灰化。0 或空为正常，1 为灰化。"
+          "description": "灰化。0 或空为正常，1 为灰化，物品特效也会灰化。"
         },
         {
           "description": "对齐方式。1 按自定义宽度对齐。"
@@ -10664,16 +13266,17 @@
       "snippet": "<&INPUTTEXT:${1:ID}:${2:X}:${3:Y}:${4:宽度}:${5:高度}:${6:背景色}:${7:边框色}:${8:文字颜色}:${9:最小长度}:${10:最大长度}:${11:错误提示}:${12:提示文字}:${13:提示颜色}>",
       "description": "创建文本输入框",
       "source": {
-        "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框内创建输入框.htm",
-        "title": "NPC对话框内创建输入框",
-        "revision": "2026-11-25"
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+        "title": "NPC对话框容器",
+        "evidenceLine": 606
       },
       "markupAliases": [
         "<INPUTTEXT"
       ],
       "parameters": [
         {
-          "description": "输入框 ID，范围 1～40。"
+          "description": "输入框编号 1～40，同一窗口内唯一。容器编号写在它之前，容器内提交需 2026-11-16 之后的配套引擎与客户端。"
         },
         {
           "description": "横向坐标。加 & 时为绝对坐标，否则为排版偏移，单位像素。"
@@ -10719,16 +13322,17 @@
       "snippet": "<&INPUTNUM:${1:ID}:${2:X}:${3:Y}:${4:宽度}:${5:高度}:${6:背景色}:${7:边框色}:${8:文字颜色}:${9:最小值}:${10:最大值}:${11:错误提示}:${12:提示文字}:${13:提示颜色}>",
       "description": "创建数字输入框",
       "source": {
-        "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框内创建输入框.htm",
-        "title": "NPC对话框内创建输入框",
-        "revision": "2026-11-25"
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+        "title": "NPC对话框容器",
+        "evidenceLine": 606
       },
       "markupAliases": [
         "<INPUTNUM"
       ],
       "parameters": [
         {
-          "description": "输入框 ID，范围 1～40。"
+          "description": "输入框编号 1～40，同一窗口内唯一。容器编号写在它之前，容器内提交需 2026-11-16 之后的配套引擎与客户端。"
         },
         {
           "description": "横向坐标。加 & 时为绝对坐标，否则为排版偏移，单位像素。"
@@ -10856,19 +13460,20 @@
           "description": "显示格式。0 或空为时:分:秒，1 按时长动态显示，2 仅显示秒数。"
         },
         {
-          "description": "每轮倒计时结束时触发的标签。"
+          "description": "结束标签。普通 NPC 可用 @标签:秒数:次数，由服务端调度，秒数与次数必须匹配控件，关窗仍执行。"
         }
       ]
     },
     {
       "id": "image-countdown",
-      "label": "<&IMGCOUNTDOWN:S:C:N:GAP:X:Y:M/@LABEL>",
+      "label": "<&IMGCOUNTDOWN:S:C:N:GAP:X:Y:M:H/@LABEL>",
       "snippet": "<&IMGCOUNTDOWN:${1:秒数}:${2:次数}:${3:开始图片}:${4:图片间隔}:${5:X}:${6:Y}:${7:显示格式}/@${8:触发标签}>",
       "description": "使用图片数字显示倒计时",
       "source": {
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框内倒计时.htm",
         "title": "NPC对话框内倒计时",
-        "revision": "2026-11-25"
+        "evidenceLine": 53
       },
       "markupAliases": [
         "<IMGCOUNTDOWN"
@@ -10881,7 +13486,7 @@
           "description": "循环次数，0 表示无限。"
         },
         {
-          "description": "NewopUI.pak 数字图片的起始序号，依次放置 0～9 和冒号。"
+          "description": "起始图片索引，依次放置 0～9 和冒号。"
         },
         {
           "description": "数字图片之间的间距。"
@@ -10896,9 +13501,13 @@
           "description": "显示格式。0 或空为时:分:秒，1 按时长动态显示，2 仅显示秒数。"
         },
         {
-          "description": "每轮倒计时结束时触发的标签。"
+          "description": "素材库 H 省略或 -1 为 NewopUI.pak。可填 Data 文件名，或 EffectImageList.txt 中从 0 起算的编号。"
+        },
+        {
+          "description": "结束标签。普通 NPC 可用 @标签:秒数:次数，由服务端调度，秒数与次数必须匹配控件，关窗仍执行。"
         }
-      ]
+      ],
+      "hoverSnippet": "<&IMGCOUNTDOWN:${1:秒数}:${2:次数}:${3:开始图片}:${4:图片间隔}:${5:X}:${6:Y}:${7:显示格式}:${8:素材库}/@${9:触发标签}>"
     },
     {
       "id": "image-number",
@@ -11053,17 +13662,18 @@
     },
     {
       "id": "user-item-preview",
-      "label": "<UserItem:D:X:Y:Z:W:G:R:H:S:W/@Label>",
+      "label": "<UserItem:D:X:Y:Z:W:G:R:H:S:W:T/@Label>",
       "snippet": "<UserItem:${1:装备位置}:${2:X}:${3:Y}:${4:背景框}:${5:显示对象}:${6:灰化}:${7:对齐方式}:${8:自定义宽度}:${9:内观素材(0Items/1StdItem)}:${10:绘制特效(0/1)}/@${11:标签}>",
       "description": "在 NPC 对话框显示人物身上装备",
       "source": {
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框调用身上装备信息.htm",
         "title": "NPC对话框调用身上装备信息",
-        "revision": "2026-11-25"
+        "evidenceLine": 65
       },
       "parameters": [
         {
-          "description": "装备位置"
+          "description": "装备位置。0 衣服、1 武器，时装神佑盒和时装首饰盒首格分别为 53 和 65。"
         },
         {
           "description": "X"
@@ -11093,7 +13703,7 @@
           "description": "绘制物品特效(0/1)"
         },
         {
-          "description": "允许拖动。1 开启，仅自己 71–120 装备位有效；启用时不执行点击标签。0 关闭。"
+          "description": "T 仅作用于自身 71～120 自定义装备位。0 或空允许拖动，点击取下装备。1 禁止拖动，点击可触发 @Label。"
         },
         {
           "description": "触发标签"
@@ -11102,7 +13712,7 @@
       "markupAliases": [
         "<&UserItem"
       ],
-      "hoverSnippet": "<UserItem:${1:装备位置}:${2:X}:${3:Y}:${4:背景框}:${5:显示对象}:${6:灰化}:${7:对齐方式}:${8:自定义宽度}:${9:内观素材(0Items/1StdItem)}:${10:绘制特效(0/1)}:${11:允许拖动}/@${12:标签}>"
+      "hoverSnippet": "<UserItem:${1:装备位置}:${2:X}:${3:Y}:${4:背景框}:${5:显示对象}:${6:灰化}:${7:对齐方式}:${8:自定义宽度}:${9:内观素材(0Items/1StdItem)}:${10:绘制特效(0/1)}:${11:禁止拖动}/@${12:标签}>"
     },
     {
       "id": "looks-preview",
@@ -11366,12 +13976,12 @@
     {
       "name": "MagSelfFuncX",
       "label": "[@MagSelfFuncX]",
-      "description": "技能施放成功后由施法者执行，X 为 Magic 数据库技能 ID。",
+      "description": "X 为 Magic 数据库技能 ID，人物施法坐标在 N998、N999。默认在成功后触发。!Setup.txt 的 [Setup] MagicCastResult=1 时，进入前 N0 会记录人物施法结果，1 成功、0 失败。此时奖励应先检查 N0。拦截请使用 BeginMagic。",
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/特殊触发功能/技能触发脚本功能.htm",
         "title": "技能触发脚本功能",
-        "evidenceLine": 9
+        "evidenceLine": 15
       }
     },
     {
@@ -11592,6 +14202,622 @@
         "page": "游戏引擎反外挂系统/游戏功能详解/自定义命令输入参数[!].htm",
         "title": "自定义命令输入参数[!]",
         "evidenceLine": 24
+      }
+    },
+    {
+      "name": "email_new",
+      "label": "[@email_new]",
+      "description": "在线人物收到新邮件。NEWMAILID、NEWMAILTITLE、NEWMAILHASATTACHMENT 只描述本次邮件。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/邮件系统.htm",
+        "title": "邮件系统",
+        "evidenceLine": 11
+      }
+    },
+    {
+      "name": "DealTry",
+      "label": "[@DealTry]",
+      "description": "开启交易前触发后，发起人打开窗口前先执行此段。用 <$DEALTRYNAME> 读对方姓名，无参 STOP 阻止本次交易。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/动态调整特殊属性.html",
+        "title": "动态调整特殊属性",
+        "evidenceLine": 157
+      }
+    },
+    {
+      "name": "BeforeDeal",
+      "label": "[@BeforeDeal]",
+      "description": "交易窗口打开前审核，若同时定义则在 @DealTry 通过后执行。M. 指交易对方，无参 STOP 取消交易。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/动态调整特殊属性.html",
+        "title": "动态调整特殊属性",
+        "evidenceLine": 167
+      }
+    },
+    {
+      "name": "BeginCastle",
+      "label": "[@BeginCastle]",
+      "description": "成功开战后由执行角色触发。S0 城名、S1 掌门、S2 城主行会、N0 成员数。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/所有行会同时攻城.htm",
+        "title": "所有行会同时攻城",
+        "evidenceLine": 24
+      }
+    },
+    {
+      "name": "MoneyChange",
+      "label": "[@MoneyChange]",
+      "description": "在线人物结算后，每种余额变化的 Money0～9 分别触发。S1 为 M2 货币名，回调后恢复。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义货币.html",
+        "title": "自定义货币",
+        "evidenceLine": 48
+      }
+    },
+    {
+      "name": "email_not_read",
+      "label": "[@email_not_read]",
+      "description": "登录加载邮件后存在未读邮件时触发，不会逐封补发 @email_new。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/邮件系统.htm",
+        "title": "邮件系统",
+        "evidenceLine": 38
+      }
+    },
+    {
+      "name": "BuyStallItem",
+      "label": "[@BuyStallItem]",
+      "description": "HERO 摆摊的买家支付并收到物品后触发，未配置时沿用 @BuyUserShopItem。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/摆摊触发脚本.htm",
+        "title": "摆摊触发脚本",
+        "evidenceLine": 52
+      }
+    },
+    {
+      "name": "GetCastle",
+      "label": "[@GetCastle]",
+      "description": "攻城中城堡易主时触发，指定城的 @GetCastleX 优先，X 从 0 开始。每次占领只执行一段。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/占领沙巴克触发.html",
+        "title": "占领沙巴克触发",
+        "evidenceLine": 8
+      }
+    },
+    {
+      "name": "EndCastleHint",
+      "label": "[@EndCastleHint]",
+      "description": "进入结束提醒时每场一次，立即结束则直接进入 @EndCastle。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/占领沙巴克触发.html",
+        "title": "占领沙巴克触发",
+        "evidenceLine": 29
+      }
+    },
+    {
+      "name": "EndCastle",
+      "label": "[@EndCastle]",
+      "description": "整场攻城结束后触发。易主事件另见 @GetCastle。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/占领沙巴克触发.html",
+        "title": "占领沙巴克触发",
+        "evidenceLine": 29
+      }
+    },
+    {
+      "name": "FireHit",
+      "label": "[@FireHit]",
+      "description": "人物实际打出烈火剑法时触发一次，挥空也触发。只蓄力或回落普攻时跳过。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/攻击触发.html",
+        "title": "攻击触发",
+        "evidenceLine": 16
+      }
+    },
+    {
+      "name": "KaiTianHit",
+      "label": "[@KaiTianHit]",
+      "description": "人物实际打出开天斩时触发一次，挥空也触发。只蓄力或回落普攻时跳过。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/攻击触发.html",
+        "title": "攻击触发",
+        "evidenceLine": 16
+      }
+    },
+    {
+      "name": "ZhuRiHit",
+      "label": "[@ZhuRiHit]",
+      "description": "人物实际打出逐日剑法时触发一次，挥空也触发。只蓄力或回落普攻时跳过。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/攻击触发.html",
+        "title": "攻击触发",
+        "evidenceLine": 16
+      }
+    },
+    {
+      "name": "BeforeBlastHit",
+      "label": "[@BeforeBlastHit]",
+      "description": "暴击判定成功后触发。无参 STOP 可取消本次暴击效果并跳过 @BlastHit。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/暴击触发.htm",
+        "title": "暴击触发",
+        "evidenceLine": 13
+      }
+    },
+    {
+      "name": "BeforeQueryUserState",
+      "label": "[@BeforeQueryUserState]",
+      "description": "查看者在查看角色资料前触发，<$C.USERNAME> 为被查看的角色名。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/查看对方装备触发.htm",
+        "title": "查看对方装备触发",
+        "evidenceLine": 13
+      }
+    },
+    {
+      "name": "GroupMemberLeft",
+      "label": "[@GroupMemberLeft]",
+      "description": "成员离队统一通知，可读取原队长、离队成员、原因与剩余人数。避免和旧离队回调重复发奖。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/组队时触发[!].htm",
+        "title": "组队时触发[!]",
+        "evidenceLine": 65
+      }
+    },
+    {
+      "name": "CheckUseBead",
+      "label": "[@CheckUseBead]",
+      "description": "StdMode=49、AniCount=10 满珠提取前审核。N1 为物品 IDX，N0 初始 0，改为 1 才放行，随后仍执行 @ConfirmUseItem。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/聚灵珠使用前触发.htm",
+        "title": "聚灵珠使用前触发",
+        "evidenceLine": 14
+      }
+    },
+    {
+      "name": "HookAttack",
+      "label": "[@HookAttack]",
+      "description": "真人玩家物理攻击命中产生正伤害时由攻击者触发。三个 N 变量号由 SETPHYSICALATTACKHOOK 指定。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/被攻击掉血前触发.htm",
+        "title": "被攻击掉血前触发",
+        "evidenceLine": 17
+      }
+    },
+    {
+      "name": "HookMagic",
+      "label": "[@HookMagic]",
+      "description": "真人玩家魔法命中产生正伤害时由攻击者触发。目标类型、技能和伤害由 SETMAGICATTACKHOOK 指定变量接收。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/被攻击掉血前触发.htm",
+        "title": "被攻击掉血前触发",
+        "evidenceLine": 29
+      }
+    },
+    {
+      "name": "HookStruck",
+      "label": "[@HookStruck]",
+      "description": "真人玩家被物理攻击有效命中时触发。攻击者类型、技能和伤害写入 SETPHYSICALSTRUCKHOOK 指定的变量。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/被攻击掉血前触发.htm",
+        "title": "被攻击掉血前触发",
+        "evidenceLine": 41
+      }
+    },
+    {
+      "name": "HookMagicStruck",
+      "label": "[@HookMagicStruck]",
+      "description": "真人玩家被魔法主命中且有正伤害时触发。由 SETMAGICSTRUCKHOOK 开启，反伤和附加伤害跳过。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/被攻击掉血前触发.htm",
+        "title": "被攻击掉血前触发",
+        "evidenceLine": 53
+      }
+    },
+    {
+      "name": "UpgradeBreak",
+      "label": "[@UpgradeBreak]",
+      "description": "强化失败且装备销毁时触发。仍可读取 <$UPGRADEITEMNAME>、<$UPGRADEGEMNAME>。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/装备升级触发[!].htm",
+        "title": "装备升级触发[!]",
+        "evidenceLine": 13
+      }
+    },
+    {
+      "name": "ShopOrderComplete",
+      "label": "[@ShopOrderComplete]",
+      "description": "可选的商铺整单结算通知，默认关闭，可统计批量购买中已成交部分。避免与旧标签重复发奖。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/购买商铺物品时触发.htm",
+        "title": "购买商铺物品时触发",
+        "evidenceLine": 58
+      }
+    },
+    {
+      "name": "EnterSafeZone",
+      "label": "[@EnterSafeZone]",
+      "description": "进入安全区时按越界顺序排队，执行时位置可用 INSAFEZONE 再确认。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/脚本检测命令/检测在安全区.htm",
+        "title": "检测在安全区",
+        "evidenceLine": 35
+      }
+    },
+    {
+      "name": "LeaveSafeZone",
+      "label": "[@LeaveSafeZone]",
+      "description": "离开安全区时按越界顺序排队，执行时位置可用 INSAFEZONE 再确认。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/脚本检测命令/检测在安全区.htm",
+        "title": "检测在安全区",
+        "evidenceLine": 39
+      }
+    },
+    {
+      "name": "BeginMagic",
+      "label": "[@BeginMagic]",
+      "description": "人物使用技能前触发，可用 StopMagic 中止。<$MouseX>、<$MouseY> 为配套客户端的窗口鼠标坐标，快照无效时为 -1。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 67
+      }
+    },
+    {
+      "name": "AttatckModeChange",
+      "label": "[@AttatckModeChange]",
+      "description": "攻击模式成功切换时触发，包括从客户端菜单切换。标签按引擎原拼写。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 24
+      }
+    },
+    {
+      "name": "BeginBuyShopItem",
+      "label": "[@BeginBuyShopItem]",
+      "description": "购买商铺商品前触发。S0 为本次商品，STOP 或 STOP 1 拒绝，STOP 0 恢复放行。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 13
+      }
+    },
+    {
+      "name": "Buff2Open",
+      "label": "[@Buff2Open]",
+      "description": "增益类药品状态增加，Param1 为状态类型，<$Param2> 为本次生效的药品数据库名。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 38
+      }
+    },
+    {
+      "name": "Buff2Close",
+      "label": "[@Buff2Close]",
+      "description": "增益类药品状态消失，Param1 为状态类型，<$Param2> 为本次药品数据库名。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 38
+      }
+    },
+    {
+      "name": "TakeOnEx",
+      "label": "[@TakeOnEx]",
+      "description": "人物穿上装备后可读 <$TAKEONNAME> 获取物品库原名，<$CURRTEMINDEX> 为物品库编号。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 8
+      }
+    },
+    {
+      "name": "TakeOn19",
+      "label": "[@TakeOn19]",
+      "description": "人物穿上时装项链时触发，位置 19。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn20",
+      "label": "[@TakeOn20]",
+      "description": "人物穿上时装头盔时触发，位置 20。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn21",
+      "label": "[@TakeOn21]",
+      "description": "人物穿上时装左手镯时触发，位置 21。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn22",
+      "label": "[@TakeOn22]",
+      "description": "人物穿上时装右手镯时触发，位置 22。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn23",
+      "label": "[@TakeOn23]",
+      "description": "人物穿上时装左戒指时触发，位置 23。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn24",
+      "label": "[@TakeOn24]",
+      "description": "人物穿上时装右戒指时触发，位置 24。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn26",
+      "label": "[@TakeOn26]",
+      "description": "人物穿上时装腰带时触发，位置 26。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn27",
+      "label": "[@TakeOn27]",
+      "description": "人物穿上时装鞋时触发，位置 27。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn28",
+      "label": "[@TakeOn28]",
+      "description": "人物穿上时装宝石时触发，位置 28。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn50",
+      "label": "[@TakeOn50]",
+      "description": "人物穿上时装军鼓时触发，位置 50。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn51",
+      "label": "[@TakeOn51]",
+      "description": "人物穿上时装马牌时触发，位置 51。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOn52",
+      "label": "[@TakeOn52]",
+      "description": "人物穿上时装盾牌时触发，位置 52。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOffEx",
+      "label": "[@TakeOffEx]",
+      "description": "人物取下装备后可读 <$TAKEOFFNAME> 获取物品库原名，<$CURRTEMINDEX> 为物品库编号。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 8
+      }
+    },
+    {
+      "name": "TakeOff19",
+      "label": "[@TakeOff19]",
+      "description": "人物取下时装项链时触发，位置 19。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff20",
+      "label": "[@TakeOff20]",
+      "description": "人物取下时装头盔时触发，位置 20。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff21",
+      "label": "[@TakeOff21]",
+      "description": "人物取下时装左手镯时触发，位置 21。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff22",
+      "label": "[@TakeOff22]",
+      "description": "人物取下时装右手镯时触发，位置 22。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff23",
+      "label": "[@TakeOff23]",
+      "description": "人物取下时装左戒指时触发，位置 23。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff24",
+      "label": "[@TakeOff24]",
+      "description": "人物取下时装右戒指时触发，位置 24。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff26",
+      "label": "[@TakeOff26]",
+      "description": "人物取下时装腰带时触发，位置 26。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff27",
+      "label": "[@TakeOff27]",
+      "description": "人物取下时装鞋时触发，位置 27。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff28",
+      "label": "[@TakeOff28]",
+      "description": "人物取下时装宝石时触发，位置 28。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff50",
+      "label": "[@TakeOff50]",
+      "description": "人物取下时装军鼓时触发，位置 50。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff51",
+      "label": "[@TakeOff51]",
+      "description": "人物取下时装马牌时触发，位置 51。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
+      }
+    },
+    {
+      "name": "TakeOff52",
+      "label": "[@TakeOff52]",
+      "description": "人物取下时装盾牌时触发，位置 52。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 10
       }
     }
   ],
@@ -12391,6 +15617,955 @@
       },
       "completionEnabled": true,
       "completionVerified": true
+    },
+    {
+      "name": "BLASTDAMAGE",
+      "full": "<$BLASTDAMAGE>",
+      "description": "@BlastHit 中应用倍率及抗性后的原始暴击伤害，SETBLASTDAMAGE 不改变此读数，段外为 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/暴击触发.htm",
+        "title": "暴击触发",
+        "evidenceLine": 23
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "BLASTSKILLID",
+      "full": "<$BLASTSKILLID>",
+      "description": "@BlastHit 中本击技能编号，回调外为 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/暴击触发.htm",
+        "title": "暴击触发",
+        "evidenceLine": 23
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "BUYITEMCURRENCYCODE",
+      "full": "<$BUYITEMCURRENCYCODE>",
+      "description": "个人商店货币编号乘以 256。元宝 0、游戏点 256、金币 512。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/个人商店购买物品触发.htm",
+        "title": "个人商店购买物品触发",
+        "evidenceLine": 22
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "C.MONAFFIXTIER",
+      "full": "<$C.MONAFFIXTIER>",
+      "description": "当前攻击目标的怪物词缀品级。击杀回调请改用 KILLMONAFFIXTIER。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/怪物词缀系统使用说明.htm",
+        "title": "怪物词缀系统使用说明",
+        "evidenceLine": 224
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "CSVQUERY",
+      "full": "<$CSVQUERY(表名,CELL,行,列)>",
+      "description": "读取已显式载入的 CSV 缓存，含未保存改动。表名不含扩展名，另支持 ROWS、COLS 和 FIRST/LAST,列,文字。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/CSV表格读取.htm",
+        "title": "CSV表格读取",
+        "evidenceLine": 48
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "DEALTRYNAME",
+      "full": "<$DEALTRYNAME>",
+      "description": "@DealTry 或 @BeforeDeal 交易前审核中的对方角色名。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/动态调整特殊属性.html",
+        "title": "动态调整特殊属性",
+        "evidenceLine": 157
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "DROPITEMSOURCE",
+      "full": "<$DROPITEMSOURCE>",
+      "description": "@HumDropItem 中 0 穿戴栏，1 背包，其他入口和回调结束后为 -1。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/人物掉落触发.html",
+        "title": "人物掉落触发",
+        "evidenceLine": 13
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "GROUPLEAVEMEMBER",
+      "full": "<$GROUPLEAVEMEMBER>",
+      "description": "@GroupMemberLeft 中本次解除队伍关系的成员名。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/组队时触发[!].htm",
+        "title": "组队时触发[!]",
+        "evidenceLine": 86
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "GROUPLEAVEOWNER",
+      "full": "<$GROUPLEAVEOWNER>",
+      "description": "@GroupMemberLeft 中变更前的队长名。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/组队时触发[!].htm",
+        "title": "组队时触发[!]",
+        "evidenceLine": 86
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "GROUPLEAVEREASON",
+      "full": "<$GROUPLEAVEREASON>",
+      "description": "@GroupMemberLeft 中本次解除队伍关系的原因。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/组队时触发[!].htm",
+        "title": "组队时触发[!]",
+        "evidenceLine": 86
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "GROUPLEAVEREMAIN",
+      "full": "<$GROUPLEAVEREMAIN>",
+      "description": "@GroupMemberLeft 事件发生时的剩余人数，整队解散为 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/组队时触发[!].htm",
+        "title": "组队时触发[!]",
+        "evidenceLine": 86
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "GUARANTEEDCRITCOUNT",
+      "full": "<$GUARANTEEDCRITCOUNT>",
+      "description": "本次在线剩余必定暴击次数，可由 SETGUARANTEEDCRITCOUNT 覆盖。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/暴击触发.htm",
+        "title": "暴击触发",
+        "evidenceLine": 60
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "GUILDEVENTNAME",
+      "full": "<$GUILDEVENTNAME>",
+      "description": "本次加入或离开的行会名，后续转会不影响本次事件读数。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/加入行会触发，退出行会触发.htm",
+        "title": "加入行会触发，退出行会触发",
+        "evidenceLine": 9
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "HASREVIVAL",
+      "full": "<$HASREVIVAL>",
+      "description": "有普通复活属性返回 1，冷却中仍为 1。仅有额外复活次数返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/脚本检测命令/检测是否允许复活.htm",
+        "title": "检测是否允许复活",
+        "evidenceLine": 14
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "HTTPBODY",
+      "full": "<$HTTPBODY>",
+      "description": "本次 HTTP 回调及同步调用中的响应正文，读取上限 15 MB。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/HTTP、JSON脚本扩展.html",
+        "title": "HTTP、JSON脚本扩展",
+        "evidenceLine": 28
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "HTTPJSONINT",
+      "full": "<$HTTPJSONINT(/data/price)>",
+      "description": "本次 HTTP 回调及同步调用中按 JSON Pointer 读取整数字面值，保留大整数精度。小数、指数和带引号的数字返回空串。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/HTTP、JSON脚本扩展.html",
+        "title": "HTTP、JSON脚本扩展",
+        "evidenceLine": 35
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "HTTPJSONSTRING",
+      "full": "<$HTTPJSONSTRING(/data/order_sn)>",
+      "description": "本次 HTTP 回调及同步调用中按 JSON Pointer 读取字符串。键名区分大小写，数组从 0 起算，缺失或非字符串返回空串。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/HTTP、JSON脚本扩展.html",
+        "title": "HTTP、JSON脚本扩展",
+        "evidenceLine": 35
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "HTTPSTATUS",
+      "full": "<$HTTPSTATUS>",
+      "description": "本次 HTTP 回调及同步调用中的响应状态码。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/HTTP、JSON脚本扩展.html",
+        "title": "HTTP、JSON脚本扩展",
+        "evidenceLine": 35
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "KILLMONAFFIXTIER",
+      "full": "<$KILLMONAFFIXTIER>",
+      "description": "@KillMon 或 @OnKillMob 中读取被击杀怪物的词缀品级。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/怪物词缀系统使用说明.htm",
+        "title": "怪物词缀系统使用说明",
+        "evidenceLine": 224
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "LASTKILLERRACE",
+      "full": "<$LASTKILLERRACE>",
+      "description": "人物死亡时最后一击对象的 Race。玩家为 0，宝宝用自身类型，存活或无记录为 -1。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/其他相关资料/脚本变量大全[!].htm",
+        "title": "脚本变量大全[!]",
+        "evidenceLine": 203
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "LASTKILLERRAWNAME",
+      "full": "<$LASTKILLERRAWNAME>",
+      "description": "人物死亡时最后一击对象的完整名称，保留实例编号，存活或无记录为空。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/其他相关资料/脚本变量大全[!].htm",
+        "title": "脚本变量大全[!]",
+        "evidenceLine": 204
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "MONEY",
+      "full": "<$MONEY(货币名)>",
+      "description": "按 M2 配置的货币名读取当前人物持有的该币余额。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义货币.html",
+        "title": "自定义货币",
+        "evidenceLine": 40
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "MONEYALL",
+      "full": "<$MONEYALL(货币名)>",
+      "description": "读取指定货币绑定组的总额，未分组时返回该币自身余额。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/自定义货币.html",
+        "title": "自定义货币",
+        "evidenceLine": 41
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "NEWMAILHASATTACHMENT",
+      "full": "<$NEWMAILHASATTACHMENT>",
+      "description": "@email_new 中是否带物品或货币附件，1 是、0 否。回调结束后为空。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/其他相关资料/脚本变量大全[!].htm",
+        "title": "脚本变量大全[!]",
+        "evidenceLine": 239
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "NEWMAILID",
+      "full": "<$NEWMAILID>",
+      "description": "@email_new 中本次收到的邮件编号。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/邮件系统.htm",
+        "title": "邮件系统",
+        "evidenceLine": 35
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "NEWMAILTITLE",
+      "full": "<$NEWMAILTITLE>",
+      "description": "@email_new 中本次收到的邮件标题。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/邮件系统.htm",
+        "title": "邮件系统",
+        "evidenceLine": 24
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "RECYCLEBONUS1",
+      "full": "<$RECYCLEBONUS1>",
+      "description": "元宝回收加成的百分点，重新登录归零。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/高效率装备回收.htm",
+        "title": "高效率装备回收",
+        "evidenceLine": 47
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "RECYCLEBONUS2",
+      "full": "<$RECYCLEBONUS2>",
+      "description": "金币回收加成的百分点，重新登录归零。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/高效率装备回收.htm",
+        "title": "高效率装备回收",
+        "evidenceLine": 47
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "RECYCLEBONUS3",
+      "full": "<$RECYCLEBONUS3>",
+      "description": "泡点回收加成的百分点，重新登录归零。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/高效率装备回收.htm",
+        "title": "高效率装备回收",
+        "evidenceLine": 47
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "RECYCLEBONUS4",
+      "full": "<$RECYCLEBONUS4>",
+      "description": "灵符回收加成的百分点，重新登录归零。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/高效率装备回收.htm",
+        "title": "高效率装备回收",
+        "evidenceLine": 47
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "RECYCLEBONUS5",
+      "full": "<$RECYCLEBONUS5>",
+      "description": "金刚石回收加成的百分点，重新登录归零。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/高效率装备回收.htm",
+        "title": "高效率装备回收",
+        "evidenceLine": 47
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "RECYCLEBONUS6",
+      "full": "<$RECYCLEBONUS6>",
+      "description": "荣誉回收加成的百分点，重新登录归零。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/高效率装备回收.htm",
+        "title": "高效率装备回收",
+        "evidenceLine": 47
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "RECYCLEBONUS7",
+      "full": "<$RECYCLEBONUS7>",
+      "description": "经验回收加成的百分点，重新登录归零。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/高效率装备回收.htm",
+        "title": "高效率装备回收",
+        "evidenceLine": 47
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "SCATTERMAPID",
+      "full": "<$SCATTERMAPID>",
+      "description": "本次爆物触发及同步调用中读取来源对象的地图编号，回调结束后为空。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/爆物品触发.htm",
+        "title": "爆物品触发",
+        "evidenceLine": 25
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "SCATTERMAPNAME",
+      "full": "<$SCATTERMAPNAME>",
+      "description": "本次爆物触发及同步调用中读取来源地图的显示名，回调结束后为空。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/爆物品触发.htm",
+        "title": "爆物品触发",
+        "evidenceLine": 39
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "SCATTERMONSTERNAME",
+      "full": "<$SCATTERMONSTERNAME>",
+      "description": "本次爆物触发及同步调用中读取来源怪物名，回调结束后为空。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/爆物品触发.htm",
+        "title": "爆物品触发",
+        "evidenceLine": 39
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "STALLCURRENCYTYPE",
+      "full": "<$STALLCURRENCYTYPE>",
+      "description": "摆摊币种分类，0 元宝、1 金币、-1 其他，详细编号用 BUYITEMMONEYTYPE。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/摆摊触发脚本.htm",
+        "title": "摆摊触发脚本",
+        "evidenceLine": 57
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "TAKEOFFNAME",
+      "full": "<$TAKEOFFNAME>",
+      "description": "@TakeOffEx 中本次脱下装备的物品库原名。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 31
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "TAKEONNAME",
+      "full": "<$TAKEONNAME>",
+      "description": "@TakeOnEx 中本次穿上装备的物品库原名。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/穿脱装备触发.htm",
+        "title": "穿脱装备触发",
+        "evidenceLine": 31
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "TOTALREALPLAYERCOUNT",
+      "full": "<$TOTALREALPLAYERCOUNT>",
+      "description": "当前 M2 真人总数，含离线挂机真人，不含假人及待清理角色。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/其他相关资料/脚本变量大全[!].htm",
+        "title": "脚本变量大全[!]",
+        "evidenceLine": 196
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT0",
+      "full": "<$UPGRADECOUNT0>",
+      "description": "读取强化次数。身上位置 0，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT1",
+      "full": "<$UPGRADECOUNT1>",
+      "description": "读取强化次数。身上位置 1，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT2",
+      "full": "<$UPGRADECOUNT2>",
+      "description": "读取强化次数。身上位置 2，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT3",
+      "full": "<$UPGRADECOUNT3>",
+      "description": "读取强化次数。身上位置 3，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT4",
+      "full": "<$UPGRADECOUNT4>",
+      "description": "读取强化次数。身上位置 4，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT5",
+      "full": "<$UPGRADECOUNT5>",
+      "description": "读取强化次数。身上位置 5，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT6",
+      "full": "<$UPGRADECOUNT6>",
+      "description": "读取强化次数。身上位置 6，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT7",
+      "full": "<$UPGRADECOUNT7>",
+      "description": "读取强化次数。身上位置 7，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT8",
+      "full": "<$UPGRADECOUNT8>",
+      "description": "读取强化次数。身上位置 8，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT9",
+      "full": "<$UPGRADECOUNT9>",
+      "description": "读取强化次数。身上位置 9，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT10",
+      "full": "<$UPGRADECOUNT10>",
+      "description": "读取强化次数。身上位置 10，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT11",
+      "full": "<$UPGRADECOUNT11>",
+      "description": "读取强化次数。身上位置 11，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT12",
+      "full": "<$UPGRADECOUNT12>",
+      "description": "读取强化次数。身上位置 12，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT13",
+      "full": "<$UPGRADECOUNT13>",
+      "description": "读取强化次数。身上位置 13，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT14",
+      "full": "<$UPGRADECOUNT14>",
+      "description": "读取强化次数。身上位置 14，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT15",
+      "full": "<$UPGRADECOUNT15>",
+      "description": "读取强化次数。身上位置 15，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT16",
+      "full": "<$UPGRADECOUNT16>",
+      "description": "读取强化次数。身上位置 16，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT17",
+      "full": "<$UPGRADECOUNT17>",
+      "description": "读取强化次数。时装衣服，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT18",
+      "full": "<$UPGRADECOUNT18>",
+      "description": "读取强化次数。时装武器，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT19",
+      "full": "<$UPGRADECOUNT19>",
+      "description": "读取强化次数。神佑盒第 1 格，对应 GETUPGRADECOUNT 的槽位 30，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT20",
+      "full": "<$UPGRADECOUNT20>",
+      "description": "读取强化次数。神佑盒第 2 格，对应 GETUPGRADECOUNT 的槽位 31，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT21",
+      "full": "<$UPGRADECOUNT21>",
+      "description": "读取强化次数。神佑盒第 3 格，对应 GETUPGRADECOUNT 的槽位 32，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT22",
+      "full": "<$UPGRADECOUNT22>",
+      "description": "读取强化次数。神佑盒第 4 格，对应 GETUPGRADECOUNT 的槽位 33，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT23",
+      "full": "<$UPGRADECOUNT23>",
+      "description": "读取强化次数。神佑盒第 5 格，对应 GETUPGRADECOUNT 的槽位 34，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT24",
+      "full": "<$UPGRADECOUNT24>",
+      "description": "读取强化次数。神佑盒第 6 格，对应 GETUPGRADECOUNT 的槽位 35，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT25",
+      "full": "<$UPGRADECOUNT25>",
+      "description": "读取强化次数。神佑盒第 7 格，对应 GETUPGRADECOUNT 的槽位 36，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT26",
+      "full": "<$UPGRADECOUNT26>",
+      "description": "读取强化次数。神佑盒第 8 格，对应 GETUPGRADECOUNT 的槽位 37，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT27",
+      "full": "<$UPGRADECOUNT27>",
+      "description": "读取强化次数。神佑盒第 9 格，对应 GETUPGRADECOUNT 的槽位 38，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT28",
+      "full": "<$UPGRADECOUNT28>",
+      "description": "读取强化次数。神佑盒第 10 格，对应 GETUPGRADECOUNT 的槽位 39，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT29",
+      "full": "<$UPGRADECOUNT29>",
+      "description": "读取强化次数。神佑盒第 11 格，对应 GETUPGRADECOUNT 的槽位 40，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADECOUNT30",
+      "full": "<$UPGRADECOUNT30>",
+      "description": "读取强化次数。神佑盒第 12 格，对应 GETUPGRADECOUNT 的槽位 41，空格返回 0。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/获取身上装备星星数量.htm",
+        "title": "获取身上装备星星数量",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADEGEMNAME",
+      "full": "<$UPGRADEGEMNAME>",
+      "description": "强化触发段内的主材料数据库名，装备破碎后仍可读取。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/装备升级触发[!].htm",
+        "title": "装备升级触发[!]",
+        "evidenceLine": 15
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "UPGRADEITEMNAME",
+      "full": "<$UPGRADEITEMNAME>",
+      "description": "强化触发段内升级装备的数据库名，装备破碎后仍可读取。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/装备升级触发[!].htm",
+        "title": "装备升级触发[!]",
+        "evidenceLine": 15
+      },
+      "completionVerified": true,
+      "completionEnabled": true
     }
   ],
   "mapInfoParams": [
@@ -12453,9 +16628,33 @@
         "title": "浑水摸鱼地图参数设置",
         "evidenceLine": 13
       }
+    },
+    {
+      "id": "HIDECHANGEAPPR",
+      "label": "HIDECHANGEAPPR",
+      "snippet": "HIDECHANGEAPPR",
+      "description": "在本图显示正常人物外观。变身计时继续，离图时未到期才恢复。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/游戏功能详解/地图参数详解[!].htm",
+        "title": "地图参数详解[!]",
+        "evidenceLine": 280
+      }
+    },
+    {
+      "id": "NOAUTOONLINE",
+      "label": "NOAUTOONLINE",
+      "snippet": "NOAUTOONLINE",
+      "description": "禁止离线挂机，并禁止客户端自动挂机打怪。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 17
+      }
     }
   ],
-  "revision": "2026-11-25",
+  "revision": "2026-12-27",
   "removedVariables": [
     "CRYSTALEXP",
     "CRYSTALLEVEL",
@@ -12702,26 +16901,26 @@
       "name": "MOUSEX",
       "full": "<$MouseX>",
       "scope": "界面",
-      "desc": "技能前触发中鼠标在游戏窗口的 X 像素坐标。通用常量表未列为全局注册项。",
+      "desc": "@BeginMagic 中人物施法时的鼠标窗口像素坐标 X，左上为原点。无快照或触发外为 -1。",
       "aliases": [],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/特殊触发功能/使用技能前触发.htm",
         "title": "使用技能前触发",
-        "evidenceLine": 45
+        "evidenceLine": 31
       }
     },
     {
       "name": "MOUSEY",
       "full": "<$MouseY>",
       "scope": "界面",
-      "desc": "技能前触发中鼠标在游戏窗口的 Y 像素坐标。通用常量表未列为全局注册项。",
+      "desc": "@BeginMagic 中人物施法时的鼠标窗口像素坐标 Y，左上为原点。无快照或触发外为 -1。",
       "aliases": [],
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/特殊触发功能/使用技能前触发.htm",
         "title": "使用技能前触发",
-        "evidenceLine": 45
+        "evidenceLine": 31
       }
     },
     {

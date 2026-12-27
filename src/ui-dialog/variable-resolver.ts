@@ -8,7 +8,7 @@ import { DialogPreviewInput, DialogPreviewValues, discoverPreviewInputs, evaluat
 import { previewVariableContract } from './preview-variable-contracts';
 import { applyPreviewCollectionCommand, protectPreviewCollectionValue, resolvePreviewCollectionDisplayExpression } from './preview-collections';
 import { applyPreviewExcelCommand } from './preview-excel';
-import { runtimePreviewOutputIndexes, runtimePreviewOutputFamilyIndexes, runtimePreviewImplicitOutputs } from './preview-command-outputs';
+import { clearVariableRange, isRuntimeFamilyMember, runtimePreviewOutputIndexes, runtimePreviewOutputFamilyIndexes, runtimePreviewImplicitOutputs } from './preview-command-outputs';
 import { executePreviewScopedVariableCommand } from './preview-scoped-variables';
 import {
   DialogResolvedVariable,
@@ -483,9 +483,9 @@ export function resolveDialogVariables(
         const command = parseCommand(stripPreviewCommandComment(line.text.trim()));
         if (command?.name === 'WHILE') depth++;
         if (command?.name === 'ENDWHILE') depth = Math.max(0, depth - 1);
-        if (depth && ['SAY', 'ELSESAY'].includes(directiveName(line.text) || '')) {
+        if (depth && ['SAY', 'ELSESAY'].includes(directiveName(line.text, options.engine) || '')) {
           const body: ScriptLine[] = [];
-          for (let cursor = index + 1; cursor < target.lines.length && !directiveName(target.lines[cursor].text); cursor++) body.push(target.lines[cursor]);
+          for (let cursor = index + 1; cursor < target.lines.length && !directiveName(target.lines[cursor].text, options.engine); cursor++) body.push(target.lines[cursor]);
           if (!body.some(item => executionOptions.activeSayLines.has(item.lineNumber))) inactiveLoopSayLines.add(line.lineNumber);
           else if (!resolvedTarget.sayTrace) warnings.push('循环内显示未取得完整输出事件，保留源行快照');
         }
@@ -593,7 +593,7 @@ function executeFunction(
   const conditionSizes = new Map<number, number>();
   let countingCondition: number | undefined;
   section.lines.forEach((line, index) => {
-    const directive = directiveName(line.text);
+    const directive = directiveName(line.text, options.engine);
     if (directive === 'IF') {
       conditionNumbers.set(index, ++conditionNumber);
       countingCondition = index;
@@ -654,7 +654,7 @@ function executeFunction(
       });
     }
     snapshots.set(line.lineNumber, cloneEnvironment(environment));
-    const directive = directiveName(line.text);
+    const directive = directiveName(line.text, options.engine);
     if (directive === 'IF') {
       finishCondition();
       conditionId = conditionGroupId(section.label, conditionNumbers.get(index)!);
@@ -662,13 +662,26 @@ function executeFunction(
       conditionResult = true;
       conditionOperator = 'AND';
       const threshold = /^\s*#IF\s*\(\s*(\d+)\s*\)\s*$/i.exec(line.text);
-      conditionThreshold = (options.engine === 'GOM' || options.engine === 'GEE') && threshold ? Number(threshold[1]) : undefined;
+      conditionThreshold = (options.engine === 'GOM' || options.engine === 'GEE') && threshold ? Number(threshold[1]) || undefined : undefined;
       conditionTrueCount = 0;
       conditionUnknownCount = 0;
       conditionStopped = false;
       conditionTotal = conditionSizes.get(index) || 0;
       conditionThreshold = effectivePreviewConditionThreshold(options.engine, conditionThreshold, conditionTotal);
       conditionVariables = new Map();
+      const count = options.engine === 'GOM' && /^\s*#IFCOUNT\s*\((.*)\)\s*$/i.exec(line.text);
+      if (count) {
+        const raw = count[1].trim();
+        const resolved = resolveTemplate(VARIABLE_NAME.test(raw) ? '<$STR(' + raw + ')>' : raw, environment, conditionVariables);
+        const n = resolved.complete && /^[+-]?\d+$/.test(resolved.value) ? Number(resolved.value) : -1;
+        conditionThreshold = n;
+        conditionStopped = n <= 0 || n > conditionTotal;
+        if (conditionStopped) {
+          conditionResult = n === 0;
+          // No predicates run here. Do not treat an invalid threshold as an empty true group.
+          if (n !== 0) conditionCount = 1;
+        }
+      }
       activeControlVariables = [];
       collectingConditions = true;
       actionEnabled = false;
@@ -712,6 +725,7 @@ function executeFunction(
     const trimmed = line.text.trim();
     if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('//')) continue;
     if (collectingConditions) {
+      if (conditionStopped) continue;
       conditionCount++;
       if (options.previewValues !== undefined) {
         const effects: { heroAbsent?: boolean } = {};
@@ -720,7 +734,7 @@ function executeFunction(
           if (runtime) recordReference(conditionVariables, name, runtime, environment);
           return readPreviewValue(name, environment);
         }, options.engine, options.dataOptions, effects, previewFunctionResolverFor(environment));
-        if (!conditionStopped && effects.heroAbsent) {
+        if (effects.heroAbsent) {
           // GXX HandleNpcCmds: nil target breaks before counting this predicate.
           // Threshold mode then compares only preceding truths. Plain AND/OR
           // may already have short-circuited before reaching the missing hero.
@@ -731,7 +745,7 @@ function executeFunction(
           } else conditionResult = conditionTrueCount + conditionUnknownCount < conditionCount - 1 ? false
             : conditionUnknownCount > 0 ? undefined : value;
           conditionStopped = true;
-        } else if (!conditionStopped) {
+        } else {
           if (value === undefined) warnings.push(`预览条件暂不支持，按未满足展示：${trimmed}`);
           if (value === true) conditionTrueCount++;
           if (value === undefined) conditionUnknownCount++;
@@ -743,6 +757,7 @@ function executeFunction(
         }
       }
       if (conditionStopped) continue;
+      if (options.engine === 'GOM' && conditionThreshold !== undefined && conditionTrueCount >= conditionThreshold) conditionStopped = true;
       const conditionCommand = parseConditionCommand(trimmed);
       if (conditionCommand) {
         invalidateConditionRuntimeOutputs(
@@ -837,7 +852,7 @@ function executeFunction(
           break;
         }
         const rendersVisibleOutput = section.lines.slice(index + 1, end).some(candidate => {
-          const nestedDirective = directiveName(candidate.text);
+          const nestedDirective = directiveName(candidate.text, options.engine);
           if (nestedDirective === 'SAY' || nestedDirective === 'ELSESAY') return true;
           const nestedCommand = parseCommand(stripPreviewCommandComment(candidate.text.trim()))?.name;
           return !!nestedCommand && (ACT_UI_SURFACE_COMMANDS.has(nestedCommand)
@@ -1027,7 +1042,7 @@ function retainInactiveWriteInputs(
       let conditional = false;
       for (const line of section.lines.slice(1)) {
         if (!consumeStep()) break;
-        const directive = directiveName(line.text);
+        const directive = directiveName(line.text, options.engine);
         if (directive) {
           actions = directive === 'ACT' || directive === 'ELSEACT';
           if (directive === 'IF') conditional = true;
@@ -1445,6 +1460,22 @@ function executeAssignment(
     return;
   }
 
+  if (command === 'CLEARVAR' && options.engine === 'GOM') {
+    const args = splitArguments(rest);
+    const range = clearVariableRange(args, options.engine);
+    if (!range) return;
+    const references = new Map<string, DialogResolvedVariable>();
+    const resolved = resolveTemplate(args[2] ?? (range.family === 'N' ? '0' : ''), environment, references);
+    const known = new Set([...environment.keys(), ...(previewContexts.get(environment)?.inputs.keys() || [])]);
+    for (const target of known) {
+      if (!target.startsWith(range.family) || !/^\d+$/.test(target.slice(1))) continue;
+      const slot = Number(target.slice(1));
+      if (slot < range.first || slot >= range.end) continue;
+      if (range.dynamic || !resolved.complete) setUnknownRuntimeValue(environment, target, sourceLabel, sourceLine);
+      else environment.set(target, {value: resolved.value, complete: true, sourceLabel, sourceLine: sourceLine + 1, dependencies: [...references.values()]});
+    }
+    return;
+  }
   if (command === 'FORMULATION') {
     const parts = splitArgumentsWithSpans(rest);
     const targetPart = [...parts].reverse().find(part => resolveTarget(part.value, environment));
@@ -1452,7 +1483,14 @@ function executeAssignment(
     if (!target || !targetPart) return;
     const references = new Map<string, DialogResolvedVariable>();
     const expression = resolveTemplate(rest.slice(0, targetPart.end - targetPart.value.length).trim(), environment, references);
-    const calculated = expression.complete ? calculateSimpleFormula(expression.value, options.engine === 'GOM') : undefined;
+    const mode = options.engine === 'GOM' && parts[parts.length - 1] !== targetPart ? parts[parts.length - 1].value : undefined;
+    let calculated = expression.complete ? calculateSimpleFormula(expression.value, options.engine === 'GOM' && !mode) : undefined;
+    if (mode && calculated !== undefined) {
+      const value = Number(calculated);
+      const decimal = value.toFixed(2);
+      calculated = mode === '0' ? (/^S/i.test(target) ? decimal : String(Math.trunc(Number(decimal))))
+        : mode === '1' ? String(Math.trunc(value)) : undefined;
+    }
     if (calculated === undefined && options.previewValues !== undefined) warnings.push(`本地预览不能确定 FORMULATION ${target} 的结果，使用未知值占位`);
     environment.set(target, {
       value: calculated ?? defaultVariableValue(target, environment),
@@ -1760,7 +1798,7 @@ function unmodeledRuntimeOutputTargets(
     const prefix = resolveRuntimeOutputTarget(parts[index] || '', environment);
     if (!prefix) continue;
     for (const name of knownNames) {
-      if (name.startsWith(prefix) && /^[1-9]\d*$/.test(name.slice(prefix.length))) targets.push(name);
+      if (isRuntimeFamilyMember(name, prefix, parts, engine)) targets.push(name);
     }
   }
   return [...new Set([...targets, ...(implicit || [])])];
@@ -2067,7 +2105,7 @@ function stripPreviewCommandComment(source: string): string {
 }
 
 function parseCommand(line: string): { name: string; rest: string } | undefined {
-  const match = /^\s*(?:<\$[^>]+>\.)?([A-Za-z][A-Za-z0-9_]*)\b([\s\S]*)$/i.exec(line);
+  const match = /^\s*(?:<\$[^>]+>\.|(?:M|L|FL|BB|H|HERO)\.(?=GETMONAFFIX(?:INFO)?\b|GETSLAVEINFO\b))?([A-Za-z][A-Za-z0-9_]*)\b([\s\S]*)$/i.exec(line);
   return match ? { name: match[1].toUpperCase(), rest: match[2].trim() } : undefined;
 }
 
@@ -2191,7 +2229,8 @@ function splitTopLevelDelimited(value: string, delimiter: string, preserveEmpty 
   return result;
 }
 
-function directiveName(line: string): string | undefined {
+function directiveName(line: string, engine?: EngineId): string | undefined {
+  if (engine === 'GOM' && /^\s*#IFCOUNT\s*\(.*\)\s*$/i.test(line)) return 'IF';
   const match = /^\s*#(IF|OR|ACT|ELSEACT|SAY|ELSESAY)(?:\s*\([^)]*\))?\s*$/i.exec(line);
   return match?.[1].toUpperCase();
 }

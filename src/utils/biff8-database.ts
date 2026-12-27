@@ -61,7 +61,7 @@ const FIELD_DOCUMENTATION: Record<string, Record<string, Biff8FieldDocumentation
     },
     source: {
       label: '来源/参数',
-      description: 'Source；含义随 StdMode 变化，可用于强度、神圣、叠加或持久规则',
+      description: 'Source 随 StdMode 变化，可用于强度、神圣、叠加或持久规则。996PC [4025] 起，49 类聚灵珠填 -2 可放入快捷栏。',
     },
     reserved: { label: '保留参数', description: '996PC 物品保留参数' },
     looks: {

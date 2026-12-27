@@ -1,6 +1,6 @@
 {
   "engine": "996PC",
-  "sha256": "e9c61268f0f87bc68166cb12824b9931f981ba114a7c4561655ac7c16b7383ba",
+  "sha256": "24feb517110729bee8995f60b2eac7920e8562cd59c983953124790612b2e92f",
   "functions": {
     "ChangeMapMonName": {
       "syntax": "ChangeMapMonName 地图 X Y 范围 原怪物名 新怪物名",
@@ -481,21 +481,21 @@
     },
     "UpdateNgV": {
       "syntax": "UpdateNgV 类型 控件赋值列表",
-      "details": "设置内挂控件，使用 UPDATENGNOW 刷新生效。",
+      "details": "设置内挂控件，使用 UPDATENGNOW 刷新生效。控件 511 为英雄特技不打怪。",
       "params": "类型 控件赋值列表",
       "paramList": [
         "设置类型（1 隐藏/可见，2 取消/勾选，3 输入框或下拉框文本）",
-        "控件赋值列表（ID=值或起始ID-结束ID=值，多项以逗号分隔）"
+        "控件赋值列表（ID=值或起始ID-结束ID=值，多项以逗号分隔）。控件 511 为英雄特技不打怪。"
       ],
       "contexts": [
         "ACT"
       ],
       "kind": "action",
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/新增功能/脚本控制内挂系统.htm",
         "title": "脚本控制内挂系统",
-        "evidenceLine": 10
+        "evidenceLine": 229
       },
       "completionEnabled": true,
       "completionVerified": true,
@@ -945,10 +945,10 @@
     },
     "AddButton": {
       "syntax": "ADDBUTTON 主窗口ID 图标ID 图标路径\nADDBUTTON 补丁序号 点击触发序号 默认图片 经过图片 按下图片 坐标X 坐标Y 是否可移动(0/1) 标题(-1为空) 悬浮备注",
-      "details": "添加自定义按钮。新面板写作 ADDBUTTON 主窗口ID 图标ID 图标路径，可传入包含控件的字符串变量。旧命令按补丁、图像、坐标等十项参数创建按钮。",
+      "details": "添加自定义按钮。新面板写作 ADDBUTTON 主窗口ID 图标ID 图标路径，可传入包含控件的字符串变量。旧命令按补丁、图像、坐标等十项参数创建按钮。主窗口 ID 中 410、411 为自身、他人六格首饰盒，50042、54201 为自身、他人英雄六格神佑盒。41、4101 为自身、他人十二格首饰盒，50041、54101 为对应英雄十二格首饰盒。6021 为对方摊位。",
       "params": "补丁序号 点击触发序号 默认图片 经过图片 按下图片 坐标X 坐标Y 是否可移动(0/1) 标题(-1为空) 悬浮备注",
       "paramList": [
-        "旧式：WIL补丁序号；新面板：主窗口ID",
+        "旧式：WIL补丁序号；新面板：主窗口ID。主窗口 ID 中 410、411 为自身、他人六格首饰盒，50042、54201 为自身、他人英雄六格神佑盒。41、4101 为自身、他人十二格首饰盒，50041、54101 为对应英雄十二格首饰盒。6021 为对方摊位。",
         "旧式：点击触发序号；新面板：图标ID",
         "旧式：默认图片；新面板：图标路径或控件内容变量",
         "经过图片",
@@ -964,10 +964,10 @@
       ],
       "kind": "action",
       "source": {
-        "revision": "2026-11-25",
+        "revision": "2026-12-27",
         "page": "游戏引擎反外挂系统/新NPC界面写法/自定义按钮AddButton.htm",
         "title": "自定义按钮AddButton",
-        "evidenceLine": 1
+        "evidenceLine": 164
       },
       "completionEnabled": true,
       "completionVerified": true,
@@ -1179,6 +1179,209 @@
       },
       "completionVerified": false,
       "completionEnabled": false
+    },
+    "KILLCOPYSELF": {
+      "details": "移除自己的全部分身。",
+      "syntax": "KILLCOPYSELF",
+      "paramList": [],
+      "params": "",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/兼容HeroM2/功能操作命令/召唤自己的分身[!].htm",
+        "title": "召唤自己的分身[!]",
+        "evidenceLine": 12
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 0,
+      "maxArgs": 0
+    },
+    "KilledProtect": {
+      "details": "设置防秒杀血线，脚本优先于 M2。负数或保留血线大于生效血线时改用 M2 配置。示例 KilledProtect 90 10。",
+      "syntax": "KilledProtect 生效血线 保留血线",
+      "paramList": [
+        "当前血量达到该百分比时，若首击足以秒杀则生效。",
+        "保护生效后保留的 HP 百分比。"
+      ],
+      "params": "生效血线 保留血线",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/秒杀保护 防秒杀.htm",
+        "title": "秒杀保护 防秒杀",
+        "evidenceLine": 11
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 2
+    },
+    "GetNewItemAddValue": {
+      "details": "获取物品元素属性。第 3 项接收结果，元素下标 11 为暴击伤害增加。",
+      "syntax": "GetNewItemAddValue 物品位置 元素下标 保存变量 [获取方式]",
+      "paramList": [
+        "物品位置",
+        "元素下标 0～16 依次为暴击几率、攻击伤害、物理减伤、魔法减伤、忽视防御、伤害反弹、目标爆率、体力、魔力、怒气恢复、合击攻击、暴击伤害增加、防麻痹、防复活、防全毒、防冰冻、防蛛网。",
+        "保存变量",
+        "0 或省略取附加元素，1 取基础元素与附加元素之和。"
+      ],
+      "params": "物品位置 元素下标 保存变量 [获取方式]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/新增功能/获取当前物品的附加元素属性.htm",
+        "title": "获取当前物品的附加元素属性",
+        "evidenceLine": 2
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 3,
+      "maxArgs": 4,
+      "snippet": "GetNewItemAddValue ${1:物品位置} ${2:元素下标} ${3:保存变量}"
+    },
+    "SetNewItemValue": {
+      "details": "调整物品元素属性，下标 11 为暴击伤害增加。",
+      "syntax": "SetNewItemValue 位置 元素下标 操作符 值",
+      "paramList": [
+        "-1 为 OK 框装备，0～28 或 30～47 为身上装备。",
+        "元素下标 0～16 依次为暴击几率、攻击伤害、物理减伤、魔法减伤、忽视防御、伤害反弹、目标爆率、体力、魔力、怒气恢复、合击攻击、暴击伤害增加、防麻痹、防复活、防全毒、防冰冻、防蛛网。",
+        "支持 +、-、=。",
+        "数值 1～100。"
+      ],
+      "params": "位置 元素下标 操作符 值",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/调整物品元素属性.html",
+        "title": "调整物品元素属性",
+        "evidenceLine": 2
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 4
+    },
+    "CHECKNEWITEMVALUE": {
+      "details": "检测装备元素属性，下标 11 为暴击伤害增加。",
+      "syntax": "CHECKNEWITEMVALUE 位置 元素下标 检测符 值",
+      "paramList": [
+        "-1 为 OK 框装备，0～28 或 30～47 为身上装备。",
+        "元素下标 0～16 依次为暴击几率、攻击伤害、物理减伤、魔法减伤、忽视防御、伤害反弹、目标爆率、体力、魔力、怒气恢复、合击攻击、暴击伤害增加、防麻痹、防复活、防全毒、防冰冻、防蛛网。",
+        "支持 >、<、=、?。",
+        "数值 1～100。"
+      ],
+      "params": "位置 元素下标 检测符 值",
+      "kind": "check",
+      "contexts": [
+        "IF"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/脚本检测命令/检测人物元素属性.html",
+        "title": "检测人物元素属性",
+        "evidenceLine": 2
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 4
+    },
+    "ChangeHumNewValue": {
+      "details": "调整人物元素属性，下标 11 为暴击伤害增加。",
+      "syntax": "ChangeHumNewValue 元素下标 增加百分比 有效秒数 威力倍数",
+      "paramList": [
+        "元素下标 0～16 依次为暴击几率、攻击伤害、物理减伤、魔法减伤、忽视防御、伤害反弹、目标爆率、体力、魔力、怒气恢复、合击攻击、暴击伤害增加、防麻痹、防复活、防全毒、防冰冻、防蛛网。",
+        "增加百分比 0～255。",
+        "有效秒数",
+        "暴击或反伤时的实际倍数等于设置值除以 100。"
+      ],
+      "params": "元素下标 增加百分比 有效秒数 威力倍数",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/调整人物的元素属性.html",
+        "title": "调整人物的元素属性",
+        "evidenceLine": 2
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 4,
+      "maxArgs": 4
+    },
+    "TakeBagItem": {
+      "details": "批量回收背包物品。第 7 项输出实际回收数量，第 10 项支持单色或多色。",
+      "syntax": "TakeBagItem 物品名称 收取数量 [每件元宝] [每件金币] [每件泡点] [每件泡点经验] [数量变量] [聚灵珠经验] [极品模式] [颜色]",
+      "paramList": [
+        "支持多个物品。",
+        "收取数量",
+        "每件元宝",
+        "每件金币",
+        "每件泡点",
+        "每件泡点经验",
+        "保存实际回收件数的变量。",
+        "1 同时增加聚灵珠经验，0 或空不增加。",
+        "0 或空全部，1 排除极品，2 仅极品。",
+        "单色 0～255，多色用 | 分隔，例如 251|253|254。"
+      ],
+      "params": "物品名称 收取数量 [每件元宝] [每件金币] [每件泡点] [每件泡点经验] [数量变量] [聚灵珠经验] [极品模式] [颜色]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/功能操作命令/一键回收包裹物品[!].htm",
+        "title": "一键回收包裹物品[!]",
+        "evidenceLine": 5
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 10,
+      "snippet": "TakeBagItem ${1:物品名称} ${2:收取数量} ${3:每件元宝} ${4:每件金币} ${5:每件泡点} ${6:每件泡点经验} ${7:数量变量} ${8:聚灵珠经验} ${9:极品模式} ${10:颜色}"
+    },
+    "SellBagItem": {
+      "details": "按商店价格出售背包物品，输出件数与总金币。第 5 项支持多色。",
+      "syntax": "SellBagItem 物品名称列表 数量变量 [总金币变量] [极品模式] [颜色]",
+      "paramList": [
+        "物品名称列表",
+        "接收实际数量的变量。",
+        "接收金币总额的变量。",
+        "极品模式 0～2。",
+        "单色 0～255，多色用 | 分隔，例如 251|253|254。"
+      ],
+      "params": "物品名称列表 数量变量 [总金币变量] [极品模式] [颜色]",
+      "kind": "action",
+      "contexts": [
+        "ACT"
+      ],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/新增功能/一键按商店价格出售包裹物品.htm",
+        "title": "一键按商店价格出售包裹物品",
+        "evidenceLine": 5
+      },
+      "completionVerified": true,
+      "completionEnabled": true,
+      "minArgs": 2,
+      "maxArgs": 5,
+      "snippet": "SellBagItem ${1:物品名称列表} ${2:数量变量} ${3:总金币变量} ${4:极品模式} ${5:颜色}"
     }
   },
   "saySnippets": [
@@ -2315,6 +2518,39 @@
         "title": "英雄攻击前掉血触发",
         "evidenceLine": 25
       }
+    },
+    {
+      "name": "BeforeRoute",
+      "label": "[@BeforeRoute]",
+      "description": "人物进入地图连接点前触发，可在本段使用 STOP 阻止进入。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "游戏引擎反外挂系统/特殊触发功能/进入连接点前触发.htm",
+        "title": "进入连接点前触发",
+        "evidenceLine": 6
+      }
+    },
+    {
+      "name": "ItemExpired",
+      "label": "[@ItemExpired]",
+      "description": "限时物品到期时触发。限时称号到期后可用 <$ExpiredItemName> 读取名称。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 80
+      }
+    },
+    {
+      "name": "PickUpDropItemEX",
+      "label": "[@PickUpDropItemEX]",
+      "description": "人物背包物品掉落到地面前触发，使用 <$CURRTEMNAME> 读取本件名称，含死亡掉落。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 34
+      }
     }
   ],
   "constants": [
@@ -2529,6 +2765,227 @@
       },
       "completionEnabled": true,
       "completionVerified": true
+    },
+    {
+      "name": "H.VALUE1",
+      "full": "<$H.VALUE1>",
+      "description": "英雄元素常量第 1 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE2",
+      "full": "<$H.VALUE2>",
+      "description": "英雄元素常量第 2 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE3",
+      "full": "<$H.VALUE3>",
+      "description": "英雄元素常量第 3 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE4",
+      "full": "<$H.VALUE4>",
+      "description": "英雄元素常量第 4 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE5",
+      "full": "<$H.VALUE5>",
+      "description": "英雄元素常量第 5 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE6",
+      "full": "<$H.VALUE6>",
+      "description": "英雄元素常量第 6 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE7",
+      "full": "<$H.VALUE7>",
+      "description": "英雄元素常量第 7 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE8",
+      "full": "<$H.VALUE8>",
+      "description": "英雄元素常量第 8 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE9",
+      "full": "<$H.VALUE9>",
+      "description": "英雄元素常量第 9 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE10",
+      "full": "<$H.VALUE10>",
+      "description": "英雄元素常量第 10 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE11",
+      "full": "<$H.VALUE11>",
+      "description": "英雄元素常量第 11 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE12",
+      "full": "<$H.VALUE12>",
+      "description": "英雄元素常量第 12 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE13",
+      "full": "<$H.VALUE13>",
+      "description": "英雄元素常量第 13 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE14",
+      "full": "<$H.VALUE14>",
+      "description": "英雄元素常量第 14 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE15",
+      "full": "<$H.VALUE15>",
+      "description": "英雄元素常量第 15 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE16",
+      "full": "<$H.VALUE16>",
+      "description": "英雄元素常量第 16 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
+    },
+    {
+      "name": "H.VALUE17",
+      "full": "<$H.VALUE17>",
+      "description": "英雄元素常量第 17 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      },
+      "completionVerified": true,
+      "completionEnabled": true
     }
   ],
   "mapInfoParams": [
@@ -2554,6 +3011,230 @@
         "page": "游戏引擎反外挂系统/游戏功能详解/地图参数详解[!].htm",
         "title": "地图参数详解[!]",
         "evidenceLine": 140
+      }
+    }
+  ],
+  "revision": "2026-12-27",
+  "variables": [
+    {
+      "name": "H.VALUE1",
+      "full": "<$H.VALUE1>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 1 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE2",
+      "full": "<$H.VALUE2>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 2 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE3",
+      "full": "<$H.VALUE3>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 3 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE4",
+      "full": "<$H.VALUE4>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 4 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE5",
+      "full": "<$H.VALUE5>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 5 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE6",
+      "full": "<$H.VALUE6>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 6 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE7",
+      "full": "<$H.VALUE7>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 7 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE8",
+      "full": "<$H.VALUE8>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 8 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE9",
+      "full": "<$H.VALUE9>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 9 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE10",
+      "full": "<$H.VALUE10>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 10 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE11",
+      "full": "<$H.VALUE11>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 11 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE12",
+      "full": "<$H.VALUE12>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 12 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE13",
+      "full": "<$H.VALUE13>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 13 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE14",
+      "full": "<$H.VALUE14>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 14 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE15",
+      "full": "<$H.VALUE15>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 15 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE16",
+      "full": "<$H.VALUE16>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 16 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
+      }
+    },
+    {
+      "name": "H.VALUE17",
+      "full": "<$H.VALUE17>",
+      "scope": "英雄",
+      "desc": "英雄元素常量第 17 项。[4009] 起按 1～17 编号，旧变量页仅列 11 项。装备指令的元素下标另从 0 起算。",
+      "aliases": [],
+      "source": {
+        "revision": "2026-12-27",
+        "page": "UpDate.htm",
+        "title": "UpDate",
+        "evidenceLine": 145
       }
     }
   ]

@@ -11,21 +11,25 @@ interface HostIndexCache {
 
 const hostIndexCache = new Map<string, HostIndexCache>();
 
+/** Resolve only literal in-server QD calls. External and dynamic paths are left for review. */
+export function staticQuestDiaryCall(envir: string, code: string): { file: string; label: string } | undefined {
+  const [reference] = findScriptCommandPathReferences(code);
+  if (reference?.kind !== 'scriptCall' || reference.matchStart !== 0 || reference.matchEnd !== code.length
+    || !reference.label || !normalizeStaticDirectCallbackLabel('@' + reference.label)) return undefined;
+  const parts = reference.path.replace(/^[\\/]/, '')
+    .replace(/^(?:\.\.[\\/])?QuestDiary[\\/]/i, '').split(/[\\/]/);
+  if (!/\.txt$/i.test(parts[parts.length - 1])
+    || parts.some(part => !part || part === '.' || part === '..' || /[<>:"|?*\x00-\x1f]/.test(part))) return undefined;
+  return { file: path.join(envir, 'QuestDiary', ...parts), label: reference.label.toUpperCase() };
+}
+
 function qFunctionHeaderCallPaths(envir: string, lines: string[]): string[] {
   const files = new Map<string, string>();
   for (const line of lines) {
     const code = scriptCodeBeforeComment(line).trim();
-    if (/^\[(?:@|~)|^#(?:IF|OR|AND|ACT|ELSEACT|SAY|ELSESAY)\b/i.test(code)) break;
-    const [reference] = findScriptCommandPathReferences(code);
-    if (reference?.directive !== '#CALL' || reference.matchStart !== 0 || reference.matchEnd !== code.length
-      || !reference.label || !normalizeStaticDirectCallbackLabel('@' + reference.label)) continue;
-
-    const parts = reference.path.replace(/^[\\/]/, '')
-      .replace(/^(?:\.\.[\\/])?QuestDiary[\\/]/i, '').split(/[\\/]/);
-    if (!/\.txt$/i.test(parts[parts.length - 1])
-      || parts.some(part => !part || part === '.' || part === '..' || /[<>:"|?*\x00-\x1f]/.test(part))) continue;
-    const file = path.join(envir, 'QuestDiary', ...parts);
-    files.set(normalizeFilePath(file), file);
+    if (/^\[(?:@|~)|^#(?:IF|IFCOUNT|OR|AND|ACT|ELSEACT|SAY|ELSESAY)\b/i.test(code)) break;
+    const call = staticQuestDiaryCall(envir, code);
+    if (call) files.set(normalizeFilePath(call.file), call.file);
   }
   return [...files.values()];
 }
@@ -48,8 +52,19 @@ export function createQFunctionLabelLookup(envir: string, readScript: (file: str
   return (key: string) => {
     const definition = root.labels.get(key);
     if (definition) return [{ file: root.file, definition }];
-    mounts ??= qFunctionHeaderCallPaths(envir, rootLines)
-      .map(file => index(file, readScript(file)?.split(/\r\n|\r|\n/) ?? []));
+    if (!mounts) {
+      mounts = [];
+      const pending = qFunctionHeaderCallPaths(envir, rootLines);
+      const visited = new Set<string>();
+      for (const file of pending) {
+        const id = normalizeFilePath(file);
+        if (visited.has(id)) continue;
+        visited.add(id);
+        const lines = readScript(file)?.split(/\r\n|\r|\n/) ?? [];
+        mounts.push(index(file, lines));
+        pending.push(...qFunctionHeaderCallPaths(envir, lines));
+      }
+    }
     return mounts.flatMap(({ file, labels }) => {
       const definition = labels.get(key);
       return definition ? [{ file, definition }] : [];

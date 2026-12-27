@@ -17,6 +17,7 @@ export interface DialogConditionGroup {
   conditions: string[];
   operators: DialogConditionOperator[];
   requiredCount?: number;
+  countExpression?: string;
   satisfied: boolean;
 }
 
@@ -147,6 +148,7 @@ export type DialogItemPreviewField =
   | 'source'
   | 'effect'
   | 'target'
+  | 'disable-drag'
   | 'light'
   | 'unit'
   | 'showtips'
@@ -416,6 +418,7 @@ export interface DialogAddButtonDeleteAction {
 }
 
 export interface DialogAddButtonEffectPreview {
+  hideNormalWhenActive?: boolean;
   state: 'normal' | 'hover' | 'pressed';
   assetRef?: DialogAssetReference;
   frameCount?: number;
@@ -435,6 +438,11 @@ export interface DialogAddButtonEffectPreview {
  * or 996PC movable switch can never be mislabeled as a GOM group.
  */
 export interface DialogAddButtonPreview {
+  alignment?: number;
+  topmost?: boolean;
+  titleStyle?: {
+    color?: string; background?: string; x: number; y: number; font: string; size: number; style: number;
+  };
   command: 'ADDBUTTON' | 'ADDBUTTONEX';
   engine: EngineId;
   status: 'partial-simulation' | 'dynamic' | 'invalid' | 'evidence-blocked';
@@ -813,6 +821,7 @@ export interface DialogMonsterPreview {
   race?: number;
   raceImg?: number;
   action?: number;
+  actionName?: string;
   displayMode?: number;
   direction?: number;
   message: string;
@@ -937,6 +946,7 @@ export type DialogListViewField =
   | 'default'
   | 'direction'
   | 'remember-scroll-position'
+  | 'reload'
   | 'reserved-3'
   | 'reserved-4'
   | 'reserved-5'
@@ -963,6 +973,7 @@ export interface DialogListViewFieldDiagnostic {
 
 export interface DialogListViewScrollbarDiagnostic {
   field: string;
+  axis?: 'horizontal';
   role: Extract<DialogAssetLayerRole,
     | 'scrollbar'
     | 'scroll-start'
@@ -989,7 +1000,11 @@ export interface DialogContainerPreview {
   label: string;
   borderColor?: string;
   fillColor?: string;
-  direction?: 'vertical' | 'horizontal';
+  direction?: 'vertical' | 'horizontal' | 'both';
+  linePosition?: { x: number; y: number };
+  lineAdvance?: number;
+  gomDirection?: string;
+  reload?: boolean;
   gap?: number;
   defaultIndex?: number;
   requestedDefaultIndex?: number;
@@ -1131,6 +1146,13 @@ export interface DialogElement {
   sourceTemplateId?: string;
   id: string;
   statementId: string;
+  /** GOM page-local directives refer only to components already present on this page. */
+  componentTriggerId?: string;
+  componentActions?: Array<{
+    targetId: string;
+    operation: 'SHOW' | 'HIDE' | 'IMAGEUP' | 'IMAGEHOT' | 'IMAGEDOWN';
+    layerIndex?: number;
+  }>;
   token: string;
   description: string;
   kind: DialogElementKind;
@@ -1303,6 +1325,7 @@ export interface DialogScene {
   conditions: string[];
   conditionOperators: DialogConditionOperator[];
   requiredCount?: number;
+  countExpression?: string;
   conditionGroupId?: string;
   previewPath: Record<string, boolean>;
   conditionSummary: string;
@@ -1348,7 +1371,10 @@ export type DialogActUiCommand =
   | 'play-window-effect'
   | 'send-move-hint'
   | 'open-upgrade-dialog'
-  | 'open-client-dialog';
+  | 'open-client-dialog'
+  | 'add-client-control'
+  | 'set-npc-options'
+  | 'update-npc-components';
 
 export type DialogActUiFieldStatus =
   | 'static'

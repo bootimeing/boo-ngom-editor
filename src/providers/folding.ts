@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import { isConditionBlock } from '../utils/gom-directives';
+import { normalizeEngineId } from '../utils/engine-registry';
 
 const DOC_SELECTOR: vscode.DocumentSelector = [
   { language: 'gomscript', scheme: 'file' },
@@ -27,13 +29,24 @@ export function registerFoldingProvider(context: vscode.ExtensionContext): void 
         }
       }
 
+      const engine = normalizeEngineId(vscode.workspace.getConfiguration('boo', document.uri).get<string>('engine', 'GOM'));
+      if (engine === 'GOM') {
+        const blocks: { key: string; line: number }[] = [];
+        lines.forEach((text, line) => {
+          const match = /^\s*#(HealthBars|SpawnIcon|CollectMonster)\s*([{}])/i.exec(text);
+          if (!match) return;
+          const key = match[1].toUpperCase();
+          if (match[2] === '{') blocks.push({key, line});
+          else if (blocks.at(-1)?.key === key) ranges.push(new vscode.FoldingRange(blocks.pop()!.line, line, vscode.FoldingRangeKind.Region));
+        });
+      }
       // 为 #IF/#OR 块创建折叠
       for (let i = 0; i < lines.length; i++) {
         const up = lines[i].trim().toUpperCase();
-        if (up.startsWith('#IF(') || up.startsWith('#IF ') || up === '#IF' || up.startsWith('#OR')) {
+        if (isConditionBlock(up, engine)) {
           for (let j = i + 1; j < lines.length; j++) {
             const uj = lines[j].trim().toUpperCase();
-            if (uj.startsWith('#IF(') || uj.startsWith('#IF ') || uj === '#IF' || uj.startsWith('#OR') || uj.startsWith('[@')) {
+            if (isConditionBlock(uj, engine) || uj.startsWith('[@')) {
               if (j - i >= 1) ranges.push(new vscode.FoldingRange(i, j - 1, vscode.FoldingRangeKind.Region));
               break;
             }

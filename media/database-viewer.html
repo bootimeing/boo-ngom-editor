@@ -685,6 +685,11 @@ function renderTable(onReady){
       title:column,field:column,width:gridColumnWidth(column),minWidth:72,resizable:true,
       frozen:frozenIndex>=0,cssClass:classes.join(' '),headerSort:false,
       titleFormatter:databaseHeaderFormatter,headerTooltip:fieldDescription(column),
+      tooltip:/996PC/i.test(databaseType)&&column===findColumn(currentColumns,['source'])&&getStdModeColumn(currentColumns)
+        ?function(event,cell){
+          var row=cell.getRow().getData();
+          return Number(row[getStdModeColumn(currentColumns)])===49?'996PC 49 类聚灵珠的 Source 设为 -2 时允许放入快捷栏。':false;
+        }:false,
       formatter:column===nameColumn?databaseNameFormatter:'plaintext',
       editor:databaseColumnEditable(column)?'input':false,
       editable:function(){return databaseGridReadyForEdit()&&databaseColumnEditable(column)},

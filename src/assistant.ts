@@ -32,6 +32,7 @@ import {
   resolveRobotManageFile,
 } from './utils/robot-definition';
 import {
+  commandLabelsAllowedInBlock,
   findScriptCommandCallbackAt,
   findScriptLabelDefinitions,
   findScriptLabelReferences,
@@ -43,6 +44,7 @@ import {
   ScriptCommandCallbackReference,
 } from './utils/script-labels';
 import { createQFunctionLabelLookup, findHostScriptLabelKeys } from './utils/script-call-context';
+import { PersonalTimerFile, scanPersonalTimerFile, TimerPosition, walkTimerDefinitions } from './utils/personal-timers';
 import {
   normalizeScriptVariableName,
 } from './utils/variable-statistics';
@@ -90,6 +92,7 @@ import {
   mergeQuestDiaryTextFileCandidates,
   QUICK_FILE_DEFINITIONS,
 } from './utils/quick-files';
+import { gomBlockHelp, gomBlocks, isConditionBlock } from './utils/gom-directives';
 import { parseMonGenLine } from './utils/map-entities';
 import { findMonGenQFunctionReferenceAt } from './utils/mongen-labels';
 import { engineFileCallbacks, EngineFileCallback } from './utils/engine-callbacks';
@@ -259,25 +262,22 @@ let languageIndex: LanguageIndex = buildLanguageIndex(
 );
 isCurrentEngineDefaultScriptLabel = buildDefaultScriptLabelMatcher(languageIndex);
 
-function buildTriggerTemplatePattern(triggerKey: string): RegExp | null {
-  if (!/[X]+/i.test(triggerKey)) return null;
-  const escaped = triggerKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const wildcarded = escaped.replace(/X+/gi, '\\\\d+');
-  return new RegExp(`^${wildcarded}$`, 'i');
+/** Only a trailing X is a slot marker. Preserve literal Ex in MagTagFuncExX and PickUpItemEx. */
+function indexedTrigger(index: LanguageIndex, key: string) {
+  const name = key.toUpperCase();
+  const exact = index.triggerByName.get(name);
+  if (exact) return exact;
+  const numbered = /^([A-Z_]+?)(\d+)$/.exec(name);
+  if (!numbered) return;
+  const base = numbered[1];
+  const single = index.triggerByName.get(base + 'X');
+  if (single && !/(?:Ex|EX)$/.test(single.name)) return single;
+  const pair = index.triggerByName.get(base + 'XX');
+  if (pair && !/(?:Ex|EX)X$/.test(pair.name)) return pair;
 }
 
 function buildDefaultScriptLabelMatcher(index: LanguageIndex): (labelKey: string) => boolean {
-  const exactLabels = new Set(index.triggerByName.keys());
-  const templates = [...index.triggerByName.keys()]
-    .map(buildTriggerTemplatePattern)
-    .filter((item): item is RegExp => item !== null);
-  return (labelKey: string) => {
-    if (exactLabels.has(labelKey)) return true;
-    for (const template of templates) {
-      if (template.test(labelKey)) return true;
-    }
-    return false;
-  };
+  return key => !!indexedTrigger(index, key);
 }
 
 let databasePanel: vscode.WebviewPanel | undefined;
@@ -304,7 +304,7 @@ class BlockStackCache {
     for (const block of this.stack) {
       if (block.line > line) break;
       const t = block.type;
-      if (t === 'IF' || t === 'OR') { inCondition = true; inAction = false; inSay = false; }
+      if (t === 'IF' || t === 'OR' || (t === 'IFCOUNT' && languageIndex.engine === 'GOM')) { inCondition = true; inAction = false; inSay = false; }
       else if (t === 'ACT' || t === 'ELSEACT') { inAction = true; inCondition = false; inSay = false; }
       else if (t === 'SAY' || t === 'ELSESAY') { inSay = true; inCondition = false; inAction = false; }
     }
@@ -315,7 +315,7 @@ class BlockStackCache {
     this.cachedUri = document.uri.toString();
     this.cachedVersion = document.version;
     this.stack = [];
-    const re = /^#(IF|ACT|SAY|ELSEACT|ELSESAY|OR)\b/i;
+    const re = /^#(IF|IFCOUNT|ACT|SAY|ELSEACT|ELSESAY|OR)\b/i;
     for (let i = 0; i < document.lineCount; i++) {
       const text = document.lineAt(i).text.trimStart();
       const m = re.exec(text);
@@ -732,7 +732,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
         // 检测上下文: 使用缓存快速判定当前块
         let { inCondition, inAction, inSay } = blockCache.getContext(document, position.line);
         // 当前行本身可能改变了块
-        if (upper.startsWith('#IF(') || upper.startsWith('#IF ') || upper === '#IF' || upper.startsWith('#IF	') || upper.startsWith('#OR')) { inCondition = true; inAction = false; inSay = false; }
+        if (isConditionBlock(upper, languageIndex.engine)) { inCondition = true; inAction = false; inSay = false; }
         if (upper.startsWith('#ACT') || upper.startsWith('#ELSEACT')) { inAction = true; inCondition = false; inSay = false; }
         if (upper.startsWith('#SAY') || upper.startsWith('#ELSESAY')) { inSay = true; inCondition = false; inAction = false; }
 
@@ -956,6 +956,14 @@ export function activateAssistant(context: vscode.ExtensionContext) {
           }
         }
 
+        if (languageIndex.engine === 'GOM' && /^\s*#[A-Za-z]*$/.test(linePrefix)) {
+          for (const block of gomBlocks(isMonGenDocumentPath(document.fileName))) {
+            const item = newSnippetItem(block.name, block.snippet, block.detail, vscode.CompletionItemKind.Keyword);
+            item.range = directiveReplaceRange;
+            item.documentation = new vscode.MarkdownString(block.help);
+            items.push(item);
+          }
+        }
         // 根据上下文决定显示哪些命令（优先），但也始终提供所有命令作为后备
         if (inCondition) {
           // #IF块: 优先检测命令
@@ -1184,9 +1192,13 @@ export function activateAssistant(context: vscode.ExtensionContext) {
         const lineText = document.lineAt(position.line).text;
         if (isScriptCommentLine(lineText)) return null;
         if (position.character >= scriptCodeBeforeComment(lineText).length) return null;
+        if (languageIndex.engine === 'GOM') {
+          const help = gomBlockHelp(lineText, isMonGenDocumentPath(document.fileName), position.character);
+          if (help) return new vscode.Hover(new vscode.MarkdownString(help));
+        }
         const header = /^\s*\[@([^\]\s(]+)(?:[^\]]*)\]/.exec(lineText);
         if (header && header.index <= position.character && position.character < header[0].length) {
-          const trigger = languageIndex.triggerByName.get(header[1].toUpperCase());
+          const trigger = indexedTrigger(languageIndex, header[1]);
           if (trigger) return new vscode.Hover(new vscode.MarkdownString(
             '### \x60' + trigger.label + '\x60 [引擎函数]\n\n' + trigger.description + '\n\n当前引擎: **' + formatEntryEngineCategory(trigger.engines) + '**'
           ), new vscode.Range(position.line, lineText.indexOf('@'), position.line, lineText.indexOf('@') + 1 + header[1].length));
@@ -1279,7 +1291,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
           return new vscode.Hover(md);
         }
 
-        const trigger = languageIndex.triggerByName.get(word);
+        const trigger = indexedTrigger(languageIndex, word);
         if (trigger) {
           const md = new vscode.MarkdownString();
           md.appendMarkdown(`### \`${trigger.label}\` [引擎函数]\n\n`);
@@ -1422,19 +1434,28 @@ export function activateAssistant(context: vscode.ExtensionContext) {
           return null;
         }
 
-        // SetOnTimer/AddButton 的静态触发编号与新 GOM AddDlg 直接 QF 字段统一跳转。
+        // SetOnTimer/AddButton 的静态触发编号与新 GOM AddDlg 的直接 QF 字段统一跳转。
         const callbackContext = blockCache.getContext(document, position.line);
         const callbackEngine = normalizeEngineId(
           vscode.workspace.getConfiguration('boo', document.uri)
             .get<string>('engine', languageIndex.engine)
         );
         const commandCallback = callbackContext.inSay || callbackContext.inCondition
-          ? undefined
-          : findScriptCommandCallbackAt(line, charPos, callbackEngine);
+          ? undefined : findScriptCommandCallbackAt(line, charPos, callbackEngine);
         if (commandCallback) {
-          if (commandCallback.command === 'SELECTBAGITEM' || commandCallback.command === 'SETONTIMERMS') {
-            const envir = findEnvirRootForPath(document.fileName);
-            return envir ? fixedCallbackLocations(envir, {label: commandCallback.label, target: commandCallback.targetFileName}, cancellationToken) : null;
+          if (cancellationToken?.isCancellationRequested) return null;
+          const envir = findEnvirRootForPath(document.fileName);
+          if (envir && commandCallback.kind === 'timer') {
+            return timerCallbackLocations(envir, commandCallback.targetFileName, commandCallback.label, callbackEngine, document);
+          }
+          if (commandCallback.kind === 'control' || commandCallback.kind === 'hook' || commandCallback.command === 'SELECTBAGITEM') {
+            if (!envir) return null;
+            const lookup = qFunctionMessageLabelLookup(envir, document);
+            // 同一 COMBO 的点击位置可对应多个带索引的 QF 标签。
+            const labels = [commandCallback.label, ...(commandCallback.additionalLabels ?? [])];
+            const matches = labels.flatMap(label => lookup(normalizeScriptLabelKey(label))).map(({file, definition}) =>
+              new vscode.Location(vscode.Uri.file(file), new vscode.Position(definition.line, definition.start)));
+            return matches.length === 1 ? matches[0] : matches.length ? matches : null;
           }
           return findScriptCommandCallbackTarget(document, commandCallback, cancellationToken);
         }
@@ -1680,9 +1701,11 @@ export function activateAssistant(context: vscode.ExtensionContext) {
           const envir = findEnvirRootForPath(document.fileName);
           const fixedTarget = (['QFunction-0.txt','QManage.txt','QMapEvent-0.txt'] as const)
             .find(name => name.toLowerCase() === basename.toLowerCase());
-          if (envir && (fixed || (fixedTarget && definition &&
+          const mounted = envir && definition && /^QuestDiary[\\/]/i.test(path.relative(envir, document.fileName))
+            ? mountedCallbackTarget(envir, document, position.line, labelKey, engine) : undefined;
+          if (envir && (fixed || mounted || (fixedTarget && definition &&
               fixedCallbackPaths(envir, fixedTarget).some(file => scriptDefinitionPathKey(file) === scriptDefinitionPathKey(document.fileName))))) {
-            const cross = fixed || {target: fixedTarget!, label: label!};
+            const cross = fixed || {target: mounted || fixedTarget!, label: label!};
             return findFixedCallbackReferences(envir, cross, engine, fixed ? [] : refs, document, _context.includeDeclaration !== false, _token);
           }
         }
@@ -1747,7 +1770,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
           // 跳过注释行 — ; 是BOO脚本注释符，本行不应再做语义着色
           if (isScriptCommentLine(line)) continue;
           const directive = line.trimStart().toUpperCase();
-          if (/^#(?:IF|OR)\b/.test(directive)) {
+          if (isConditionBlock(directive, languageIndex.engine)) {
             commandContext = 'check';
             inSayContext = false;
           }
@@ -1866,7 +1889,8 @@ export function activateAssistant(context: vscode.ExtensionContext) {
             if (wu === 'CALL' && line[candidate.start - 1] === '#') {
               const hashIdx = line.lastIndexOf('#', candidate.start);
               if (hashIdx >= 0) push(hashIdx, Math.min(candidate.end, len), 0, MOD_FLOW);
-            } else if (line[candidate.start - 1] === '#' && /^(IF|ACT|SAY|ELSEACT|ELSESAY|INCLUDE|OR)$/i.test(word)) {
+            } else if (line[candidate.start - 1] === '#' && (/^(IF|ACT|SAY|ELSEACT|ELSESAY|INCLUDE|OR)$/i.test(word)
+              || (languageIndex.engine === 'GOM' && /^(IFCOUNT|HEALTHBARS|SPAWNICON|COLLECTMONSTER)$/i.test(word)))) {
               const hashIdx = line.lastIndexOf('#', candidate.start);
               if (hashIdx >= 0) push(hashIdx, Math.min(candidate.end, len), 0, MOD_FLOW);
             } else {
@@ -1938,6 +1962,15 @@ export function activateAssistant(context: vscode.ExtensionContext) {
       : new Set<string>();
     const labelEngine = docUri ? normalizeEngineId(vscode.workspace.getConfiguration('boo', docUri)
       .get<string>('engine', languageIndex.engine)) : languageIndex.engine;
+    if (docUri && isServerSetupFile(docUri.fsPath)) {
+      if (labelEngine !== '996PC') return [];
+      lines.forEach((line, i) => {
+        const name = /^\s*(?:DBName|DatabaseName)\s*=\s*["']?([\p{Script=Han}0-9][^;"'\r\n]*)/iu.exec(line);
+        if (name) diagnostics.push(new vscode.Diagnostic(new vscode.Range(i, line.indexOf(name[1]), i, name[0].length),
+          '996PC [4009] 起，数据库名以中文或数字开头可能导致控制台拒绝启动。请核对实际数据库名。', vscode.DiagnosticSeverity.Information));
+      });
+      return diagnostics;
+    }
     const envir = docUri?.scheme === 'file' ? findEnvirRootForPath(docUri.fsPath) : undefined;
     let qFunctionLabels: ReturnType<typeof qFunctionMessageLabelLookup> | undefined;
     for (const reference of findUndefinedScriptLabelReferences(lines, definedLabels, {
@@ -1959,6 +1992,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     }
     if (envir && docUri) {
       const available = new Map<string, Set<string> | undefined>();
+      let qmTimers: ReturnType<typeof timerDefinitionIndex> | undefined;
       for (const ref of documentFixedCallbacks(lines, path.basename(docUri.fsPath), labelEngine)) {
         if (!ref.strict) continue;
         if (!available.has(ref.target)) {
@@ -1976,6 +2010,13 @@ export function activateAssistant(context: vscode.ExtensionContext) {
         }
         const known = available.get(ref.target);
         if (known && !known.has(normalizeScriptLabelKey(ref.label))) {
+          if (ref.target === 'QFunction-0.txt') {
+            qFunctionLabels ??= qFunctionMessageLabelLookup(envir, undefined, qFunctionSources);
+            if (qFunctionLabels(normalizeScriptLabelKey(ref.label)).length) continue;
+          } else if (ref.target === 'QManage.txt') {
+            qmTimers ??= timerDefinitionIndex(envir, ref.target, labelEngine, undefined, qFunctionSources);
+            if (qmTimers.has(normalizeScriptLabelKey(ref.label))) continue;
+          }
           diagnostics.push(new vscode.Diagnostic(new vscode.Range(ref.line,ref.start,ref.line,ref.end),
             `${ref.target} 中未定义标签 @${ref.label}`, vscode.DiagnosticSeverity.Warning));
         }
@@ -1987,7 +2028,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     for (let i = 0; i < lines.length; i++) {
       const content = scriptCodeBeforeComment(lines[i]);
       if (/^\s*\[@/.test(content)) block = '';
-      const directive = /^\s*#(IF|OR|AND|ACT|ELSEACT|SAY|ELSESAY)\b/i.exec(content);
+      const directive = /^\s*#(IF|IFCOUNT|OR|AND|ACT|ELSEACT|SAY|ELSESAY)\b/i.exec(content);
       if (directive) block = directive[1].toUpperCase();
       if (!block || block.endsWith('SAY')) continue;
       const head = /^\s*(?:#(?:IF|OR|AND|ACT|ELSEACT)\s*\(?\s*)?(?:NOT\s+)*(?:(?:[A-Z_0-9]+|<\$[^>]+>)\.)*(SETMONBURSTITEMS|SETSWORDCOUNT|SETONTIMERMS|CHECKGROUPITEM)\b/i.exec(content);
@@ -1996,7 +2037,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
       if (target?.kind !== 'command') continue;
       const { command, arguments: args, commandSpan } = target.invocation;
       if (!command.completionVerified || command.minArgs === undefined || command.maxArgs === undefined ||
-        (command.kind === 'check') !== /^(IF|OR|AND)$/.test(block)) continue;
+        (command.kind === 'check') !== /^(IF|IFCOUNT|OR|AND)$/.test(block)) continue;
       if (args.length < command.minArgs || args.length > command.maxArgs) {
         const expected = command.minArgs === command.maxArgs ? String(command.minArgs) : command.minArgs + '～' + command.maxArgs;
         diagnostics.push(new vscode.Diagnostic(new vscode.Range(i, commandSpan.start, i, content.length),
@@ -2048,12 +2089,13 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     for (let i = 0; i < lines.length; i++) {
       if (isComment(lines[i])) continue;
       const up = lines[i].trim().toUpperCase();
-      if (up.startsWith('#IF(') || up.startsWith('#IF ') || up === '#IF' || up.startsWith('#OR')) {
+      if (isConditionBlock(up, labelEngine)) {
         // 996PC / 新 GOM 条件爆率使用 #IF [比较条件|参数] [RANDOM] + (...)，
         // 可被 #CALL 引用到 QuestDiary，不能只按 MonItems 路径识别。
         // 这里只区分语法类型，不代表已验证条件表达式或爆率块本身合法。
         if ((languageIndex.engine === '996PC' || languageIndex.engine === 'GOM')
-          && /^\s*#IF\s+\[[^\]\r\n]*(?:<>|>=|<=|>|<|=)[^\]\r\n]*\](?:\s+RANDOM)?\s*(?:(?:;|\/\/).*)?$/i.test(lines[i])) {
+          && /^\s*#IF\s+\[[^\]\r\n]*(?:<>|>=|<=|>|<|=)[^\]\r\n]*\](?:\s+RANDOM)?(?:\s+RESET=SUCCESS)?\s*(?:(?:;|\/\/).*)?$/i.test(lines[i])
+          && (languageIndex.engine === 'GOM' || !/\bRESET=SUCCESS\b/i.test(lines[i]))) {
           let next = i + 1;
           while (next < lines.length && (!lines[next].trim() || isComment(lines[next]))) next++;
           if (next < lines.length && /^\(\s*(?:(?:;|\/\/).*)?$/.test(lines[next].trim())) continue;
@@ -2062,7 +2104,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
         for (let j = i + 1; j < Math.min(i + 101, lines.length); j++) {
           const uj = lines[j].trim().toUpperCase();
           if (uj.startsWith('#ACT') || uj.startsWith('#ELSEACT') || uj.startsWith('#SAY') || uj.startsWith('#ELSESAY')) { hasBlock = true; break; }
-          if (uj.startsWith('#IF(') || uj.startsWith('#IF ') || uj === '#IF' || uj.startsWith('#OR') || uj.startsWith('[@')) break;
+          if (isConditionBlock(uj, labelEngine) || uj.startsWith('[@')) break;
         }
         if (!hasBlock) {
           const range = new vscode.Range(i, 0, i, lines[i].length);
@@ -2165,7 +2207,12 @@ export function activateAssistant(context: vscode.ExtensionContext) {
   const MAX_DIAG_LINES = 10000;
   let workspaceAuditVersion = 0;
 
+  function isServerSetupFile(file: string): boolean {
+    return /[\\/]Mir200[\\/](?:Envir[\\/])?!?Setup\.(?:txt|ini)$/i.test(file);
+  }
+
   function isEnvirTextDocument(document: vscode.TextDocument): boolean {
+    if (isServerSetupFile(document.fileName)) return true;
     return (document.languageId === 'gomscript' || /\.txt$/i.test(document.fileName))
       && /[\/\\]Envir[\/\\]/i.test(document.fileName);
   }
@@ -2579,6 +2626,28 @@ tr:hover{background:#2a2a2a}
 <h1>BOO 变量统计报告</h1>
 <div class="summary">扫描文件: ${done} 个 &nbsp;|&nbsp; 读取失败: ${failed} 个${failed ? '（统计不完整）' : ''} &nbsp;|&nbsp; 变量种类: <span id="totalTypes">-</span></div>
 <div class="summary">引擎: ${escapeHtml(engine)} · 范围: 当前工作区的活动脚本、脚本 INI 和支持的配置字段 · 内容: 打开文件取当前草稿，其余读取磁盘。计数为源码引用处数，不是运行次数；确定推导不表示线上已执行。</div>`;
+
+      const timerSources = (locations: TimerPosition[]) => locations.map(p =>
+        escapeHtml(vscode.workspace.asRelativePath(p.file, true)) + ':' + (p.line + 1)).join('<br>') || '—';
+      for (const server of snapshot.timers ?? []) {
+        html += `<h2>个人定时器 · ${escapeHtml(server.envir)}</h2>`;
+        html += '<div class="summary">按有效定义去重。只有启停记录的编号需核对，在线计时状态请以引擎为准。可在变量列表展开编号跳转。</div>';
+        for (const group of server.groups) {
+          html += `<p>${group.title} · 已用 ${group.used} / ${group.max + 1}（0–${group.max}）</p>`;
+          if (!group.slots.length) continue;
+          html += '<table><tr><th>标签</th><th>定义</th><th>启动</th><th>停止</th></tr>';
+          for (const slot of group.slots) {
+            const status = !slot.definition.length ? '未找到' : slot.definition.length > 1 ? '重复定义<br>' : '';
+            html += `<tr><td>@${escapeHtml(slot.label)}</td><td>${status}${slot.definition.length ? timerSources(slot.definition) : ''}</td><td>${timerSources(slot.start)}</td><td>${timerSources(slot.stop)}</td></tr>`;
+          }
+          html += '</table>';
+        }
+        if (server.notices.length) {
+          html += `<details><summary>定时器及调用链待核对（${server.notices.length}）</summary>`;
+          for (const issue of server.notices) html += `<p>${escapeHtml(issue.reason)} · ${timerSources([issue])} · ${escapeHtml(issue.text)}</p>`;
+          html += '</details>';
+        }
+      }
 
       const catOrder = [
         'A类变量', 'G类变量', 'U类变量', 'T类变量',
@@ -5603,6 +5672,12 @@ function fixedCallbackPaths(envir: string, target: EngineFileCallback['target'])
 
 async function fixedCallbackLocations(envir: string, callback: Pick<EngineFileCallback,'target' | 'label'>,
   token?: vscode.CancellationToken): Promise<vscode.Location | vscode.Location[] | null> {
+  if (callback.target === 'QFunction-0.txt') {
+    if (token?.isCancellationRequested) return null;
+    const matches = qFunctionMessageLabelLookup(envir)(normalizeScriptLabelKey(callback.label)).map(({file, definition}) =>
+      new vscode.Location(vscode.Uri.file(file), new vscode.Position(definition.line, definition.start)));
+    return matches.length === 1 ? matches[0] : matches.length ? matches : null;
+  }
   const locations: vscode.Location[] = [];
   for (const file of fixedCallbackPaths(envir, callback.target)) {
     if (token?.isCancellationRequested) return null;
@@ -5625,10 +5700,8 @@ function documentFixedCallbacks(lines: string[], basename: string, engine: Engin
   let action = true;
   const found: Array<EngineFileCallback & {line: number}> = [];
   for (let line = 0; line < lines.length; line++) {
-    if (/^\s*\[@/.test(lines[line])) action = true;
-    const directive = /^\s*#(ACT|ELSEACT|SAY|ELSESAY|IF|AND|OR)\b/i.exec(lines[line]);
-    if (directive) action = /^(?:ACT|ELSEACT)$/i.test(directive[1]);
-    if (!/\b(?:TIMEMAP|SETONTIMER(?:MS)?|ADDBUTTON|ADDDLG|SELECTBAGITEM)\b|@/i.test(lines[line])) continue;
+    action = commandLabelsAllowedInBlock(lines[line], action, engine);
+    if (!/\b(?:TIMEMAP|SET(?:ON|OFF)TIMER(?:EX|MS)?|ADDBUTTON(?:EX)?|ADDDLG|SELECTBAGITEM|ADDCLIENTCONTROL|SET(?:MAGIC|PHYSICAL)(?:ATTACK|STRUCK)HOOK)\b|@/i.test(lines[line])) continue;
     for (const ref of engineFileCallbacks(lines[line], basename, engine, action)) found.push({...ref, line});
   }
   return found;
@@ -5640,7 +5713,7 @@ async function findFixedCallbackReferences(envir: string, callback: Pick<EngineF
   const accept = (uri: vscode.Uri) => {
     if (uri.scheme !== 'file') return false;
     const relative = path.relative(envir, uri.fsPath);
-    return /^(?:(?:Market_Def|MapQuest_Def|QuestDiary|Robot_def|Npc_Def)[\\/].+\.txt|MapInfo\.txt|MonGen\.txt)$/i.test(relative);
+    return /^(?:(?:Market_Def|MapQuest_Def|QuestDiary|Robot_def|Npc_Def|MonItems)[\\/].+\.txt|MapInfo\.txt|MonGen\.txt)$/i.test(relative);
   };
   try {
     const pattern = new vscode.RelativePattern(vscode.Uri.file(envir), '**/*.[tT][xX][tT]');
@@ -5661,7 +5734,9 @@ async function findFixedCallbackReferences(envir: string, callback: Pick<EngineF
     }
   }
   if (declarations) {
-    const locations = await fixedCallbackLocations(envir,callback,token);
+    const locations = callback.target !== 'QMapEvent-0.txt' && /^(?:_@)?ONTIMER(?:EX|MS)?\d+$/i.test(callback.label)
+      ? timerCallbackLocations(envir, callback.target, callback.label, engine, source)
+      : await fixedCallbackLocations(envir,callback,token);
     if (locations) refs.push(...(Array.isArray(locations) ? locations : [locations]));
   }
   return [...new Map(refs.map(loc => [loc.uri.toString() + ':' + loc.range.start.line + ':' + loc.range.start.character,loc])).values()];
@@ -5835,12 +5910,12 @@ function scriptDefinitionPathKey(filePath: string): string {
   return path.resolve(filePath).toLowerCase();
 }
 
-function qFunctionMessageLabelLookup(envir: string, source?: vscode.TextDocument, dependencies?: Set<string>) {
+function serverScriptReader(envir: string, source?: vscode.TextDocument, dependencies?: Set<string>) {
   const documents = new Map(vscode.workspace.textDocuments.filter(doc => doc.uri.scheme === 'file')
     .map(doc => [scriptDefinitionPathKey(doc.fileName), doc] as const));
   if (source) documents.set(scriptDefinitionPathKey(source.fileName), source);
   let realEnvir: string | undefined;
-  return createQFunctionLabelLookup(envir, file => {
+  return (file: string) => {
     const key = scriptDefinitionPathKey(file);
     dependencies?.add(key);
     const opened = documents.get(key);
@@ -5854,7 +5929,52 @@ function qFunctionMessageLabelLookup(envir: string, source?: vscode.TextDocument
       if (onDisk && fs.statSync(real).isFile()) return decodeTextFile(fs.readFileSync(real)).text;
     } catch { /* The target may be missing or inaccessible. */ }
     return undefined;
+  };
+}
+
+function qFunctionMessageLabelLookup(envir: string, source?: vscode.TextDocument, dependencies?: Set<string>) {
+  return createQFunctionLabelLookup(envir, serverScriptReader(envir, source, dependencies));
+}
+
+function timerDefinitionIndex(envir: string, target: ScriptCommandCallbackReference['targetFileName'],
+  engine: EngineId, source?: vscode.TextDocument, dependencies?: Set<string>) {
+  const read = serverScriptReader(envir, source, dependencies);
+  const files = new Map<string, PersonalTimerFile | undefined>();
+  const labels = new Map<string, TimerPosition[]>();
+  walkTimerDefinitions(envir, target, file => {
+    const key = scriptDefinitionPathKey(file);
+    if (!files.has(key)) {
+      const text = read(file);
+      files.set(key, text === undefined ? undefined : scanPersonalTimerFile(file, text, engine));
+    }
+    return files.get(key);
+  }, def => {
+    if (def.prefix.startsWith('_@') !== (target === 'QFunction-0.txt')) return;
+    const key = normalizeScriptLabelKey(def.prefix + def.id);
+    const positions = labels.get(key) || [];
+    positions.push(def);
+    labels.set(key, positions);
   });
+  return labels;
+}
+
+function timerCallbackLocations(envir: string, target: ScriptCommandCallbackReference['targetFileName'],
+  label: string, engine: EngineId, source: vscode.TextDocument): vscode.Location | vscode.Location[] | null {
+  const matches = (timerDefinitionIndex(envir, target, engine, source).get(normalizeScriptLabelKey(label)) || [])
+    .map(pos => new vscode.Location(vscode.Uri.file(pos.file), new vscode.Position(pos.line, pos.start)));
+  return matches.length === 1 ? matches[0] : matches.length ? matches : null;
+}
+
+function mountedCallbackTarget(envir: string, document: vscode.TextDocument, line: number, label: string, engine: EngineId) {
+  const key = scriptDefinitionPathKey(document.fileName);
+  if (/^(?:_@)?ONTIMER(?:EX|MS)?\d+$/.test(label)) {
+    const target = label.startsWith('_@') ? 'QFunction-0.txt' : 'QManage.txt';
+    const positions = timerDefinitionIndex(envir, target, engine, document).get(label);
+    return positions?.some(p => scriptDefinitionPathKey(p.file) === key && p.line === line) ? target : undefined;
+  }
+  const matches = qFunctionMessageLabelLookup(envir, document)(label);
+  if (matches.some(m => scriptDefinitionPathKey(m.file) === key && m.definition.line === line)) return 'QFunction-0.txt';
+  return undefined;
 }
 
 /**

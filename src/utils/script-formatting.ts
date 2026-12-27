@@ -102,15 +102,15 @@ function formatTable(
 
 /** Inspect preceding directives even when a selection starts inside a dialogue. */
 function formatScript(
-  read: (line: number) => string, range: Range, last: number, options: FormattingOptions
+  read: (line: number) => string, range: Range, last: number, options: FormattingOptions, gom: boolean
 ): FormatChange[] {
   const unit = options.insertSpaces ? ' '.repeat(options.tabSize) : '\t';
   const edits: FormatChange[] = [];
   let indent: string | undefined;
   for (let line = 0; line <= last; line++) {
     const raw = read(line);
-    const directive = /^(\uFEFF?)([ \t]*)#(IF|OR|AND|ACT|ELSEACT|SAY|ELSESAY)\b/i.exec(raw);
-    if (directive) {
+    const directive = /^(\uFEFF?)([ \t]*)#(IF|IFCOUNT|OR|AND|ACT|ELSEACT|SAY|ELSESAY)\b/i.exec(raw);
+    if (directive && (gom || directive[3].toUpperCase() !== 'IFCOUNT')) {
       indent = /SAY$/i.test(directive[3]) ? undefined : directive[2] + unit;
       continue;
     }
@@ -126,10 +126,10 @@ function formatScript(
 
 /** Read the editor snapshot only. No file re-encoding or newline replacements. */
 export function formatScriptRange(
-  fileName: string, read: (line: number) => string, range: Range, options: FormattingOptions
+  fileName: string, read: (line: number) => string, range: Range, options: FormattingOptions, gom = true
 ): FormatChange[] {
   const last = range.end.character === 0 ? range.end.line - 1 : range.end.line;
   if (last < range.start.line) return [];
   const table = configTableName(fileName);
-  return table ? formatTable(table, read, range, last) : formatScript(read, range, last, options);
+  return table ? formatTable(table, read, range, last) : formatScript(read, range, last, options, gom);
 }

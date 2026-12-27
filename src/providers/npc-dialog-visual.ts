@@ -1065,7 +1065,7 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
           }
           const inputElements = pageElements.filter(item => item.inputPreview?.inputId !== undefined);
           const submitAll = (published.model.engine === 'GOM' && (element.statementId === 'text-link' || element.statementId === 'text-link-params'))
-            || (published.model.engine === 'GEE' && element.runtimeActionPreview?.submitAllInputs === true);
+            || ((published.model.engine === 'GEE' || published.model.engine === 'GOM') && element.runtimeActionPreview?.submitAllInputs === true);
           const ids = message.trigger === 'popup-submit' ? [] : submitAll ? inputElements.map(item => item.inputPreview!.inputId!) : element.runtimeActionPreview?.submitInputIds || [];
           const payload = message.submittedInputs;
           if (ids.length && (!payload || typeof payload !== 'object' || Array.isArray(payload))) throw new Error('缺少本页输入框提交值');

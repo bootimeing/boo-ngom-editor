@@ -17,7 +17,8 @@ const selector: vscode.DocumentSelector = [
 ];
 
 function formattingEdits(document: vscode.TextDocument, range: vscode.Range, options: vscode.FormattingOptions) {
-  const changes = formatScriptRange(document.fileName, line => document.lineAt(line).text, range, options);
+  const changes = formatScriptRange(document.fileName, line => document.lineAt(line).text, range, options,
+    vscode.workspace.getConfiguration('boo', document.uri).get<string>('engine', 'GOM').toUpperCase() === 'GOM');
   return changes.map(({ line, start, end, text }) =>
     vscode.TextEdit.replace(new vscode.Range(line, start, line, end), text));
 }

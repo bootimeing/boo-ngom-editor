@@ -12,6 +12,7 @@ import { compactVariableTypeLabel, findScriptVariables, findSemanticScriptVariab
 import { CandidateUsage, collectCandidateUsage, createCandidateUsage, mergeCandidateUsage, personalFlagRangeForEngine } from './variable-candidates';
 import { EngineId } from '../types';
 import type { LanguageIndex } from './command-index';
+import { collectPersonalTimers, PersonalTimerFile, PersonalTimerServer, scanPersonalTimerFile, walkTimerDefinitions } from './personal-timers';
 
 const SCRIPT_DIRS = ['MapQuest_Def', 'Market_Def', 'QuestDiary', 'Robot_def', 'Npc_Def'];
 const CONFIG_FILES = ['MapQuest.txt', 'MapEvent.txt', 'MapInfo.txt', 'GroupItemList.txt'];
@@ -72,6 +73,7 @@ export interface VariableListSourceCounts {
 export interface VariableListOccurrence { file: string; line: number; source?: VariableReferenceSource }
 export interface VariableListUsage extends VariableListSourceCounts { type: string; count: number; files: Set<string> }
 export interface VariableListSnapshot {
+  timers: PersonalTimerServer[];
   usages: Map<string, VariableListUsage>;
   occurrences: Map<string, VariableListOccurrence[]>;
   errors: string[];
@@ -79,6 +81,52 @@ export interface VariableListSnapshot {
   scannedFiles: number;
 }
 export interface VariableListDocument { filePath: string; text: string }
+
+function magicCastEnabled(text: string): boolean {
+  let setup = false;
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    const section = /^\s*\[([^\]]+)\]/.exec(line);
+    if (section) setup = section[1].trim().toLowerCase() === 'setup';
+    if (setup && /^\s*MagicCastResult\s*=\s*1\s*(?:;.*|\/\/.*)?$/i.test(line)) return true;
+  }
+  return false;
+}
+
+/** QF and QD callbacks share the same mount boundaries as timers. Never scan unrelated QD sections. */
+async function recordMagicRegisters(files: PersonalTimerFile[], roots: readonly string[], documents: readonly VariableListDocument[],
+  allow: VariableListOptions['allowFile'], errors: string[], record: (name: string, file: string, line: number, source: VariableReferenceSource) => void) {
+  const index = new Map(files.map(file => [variableListPathKey(file.file), file]));
+  for (const envir of new Set(files.map(file => file.envir))) {
+    const entries = new Map<string, { file: string; line: number; label: string }>();
+    walkTimerDefinitions(envir, 'QFunction-0.txt', file => index.get(variableListPathKey(file)), () => {}, undefined,
+      (script, start, end) => {
+        for (const [label, blocks] of script.blocks) if (/^MAGSELFFUNC\d+$/.test(label)) {
+          for (const block of blocks) if (block.start >= start && block.start < end) {
+            entries.set(script.file + ':' + block.start, { file: script.file, line: block.start, label });
+          }
+        }
+      });
+    if (!entries.size) continue;
+    const setup = path.join(path.dirname(envir), '!Setup.txt');
+    let enabled = false;
+    if (roots.some(root => inside(setup, root)) && (!allow || allow(setup))) {
+      try {
+        const draft = documents.find(doc => variableListPathKey(doc.filePath) === variableListPathKey(setup));
+        if (draft) enabled = magicCastEnabled(draft.text);
+        else {
+          const stat = await fs.promises.lstat(setup);
+          if (stat.isFile() && stat.size <= 4 * 1024 * 1024) enabled = magicCastEnabled(decodeTextFile(await fs.promises.readFile(setup)).text);
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(setup + ' 读取技能状态设置失败');
+      }
+    }
+    for (const { file, line, label } of entries.values()) for (const name of enabled ? ['N998', 'N999', 'N0'] : ['N998', 'N999']) {
+      record(name, file, line, { kind: 'inferred', expression: '[@' + label + ']',
+        reasons: [name === 'N0' ? 'MagicCastResult=1 时引擎写入人物施法结果' : '引擎写入本次人物施法坐标'] });
+    }
+  }
+}
 export interface VariableListOptions {
   allowFile?: (file: string) => boolean;
   engine?: () => EngineId;
@@ -106,7 +154,7 @@ export function isCatalogSystemField(index: LanguageIndex, upperName: string, su
   });
 }
 export interface FileVariable { name: string; type: string; line: number; source?: VariableReferenceSource }
-interface CachedFile { stamp: string; text?: string; variables: FileVariable[]; external: boolean; candidates: CandidateUsage }
+interface CachedFile { stamp: string; text?: string; variables: FileVariable[]; external: boolean; candidates: CandidateUsage; timers?: PersonalTimerFile }
 
 /** Counts source references, not executions. One possible slot receives one count per source expression. */
 export function recordVariableListUsage<T extends VariableListSourceCounts & { count: number; files: Set<string> }>(
@@ -242,15 +290,25 @@ export function analyzeVariableListFile(text: string, file: string, options: Var
   let offset = 0;
   let activeBlock: string | undefined;
   const lines = text.split(/\r\n|\n|\r/);
+  const knownSeries = new Map<string, Set<number>>();
+  if (engine === 'GOM' && /\bQUERYMAPTARGETS\b/i.test(text)) {
+    for (const variable of findScriptVariables(text, engine)) {
+      const part = /^([SN]\$.+)_(0|[1-9]\d*)$/.exec(variable.name);
+      if (!part || !Number.isSafeInteger(Number(part[2]))) continue;
+      const suffixes = knownSeries.get(part[1]) || new Set<number>();
+      suffixes.add(Number(part[2]));
+      knownSeries.set(part[1], suffixes);
+    }
+  }
   for (let line = 0; line < lines.length; line++) {
     const content = scriptCodeBeforeComment(lines[line]);
     if (!isScriptCommentLine(content)) {
       if (/^\s*\[@[^\]]+\]/.test(content)) activeBlock = undefined;
-      const directive = /^\s*#(IF|ACT|SAY|ELSEACT|ELSESAY|OR|AND)\b/i.exec(content);
+      const directive = /^\s*#(IF|IFCOUNT|ACT|SAY|ELSEACT|ELSESAY|OR|AND)\b/i.exec(content);
       if (directive) activeBlock = directive[1].toUpperCase();
-      const semantic = findSemanticScriptVariables(content, engine, activeBlock);
+      const semantic = findSemanticScriptVariables(content, engine, activeBlock, knownSeries);
       for (const reference of semantic.references) add(reference.name, line, undefined, {
-        kind: 'direct', expression: reference.expression, start: offset + reference.index, end: offset + reference.end,
+        kind: reference.possible ? 'possible' : 'direct', expression: reference.expression, start: offset + reference.index, end: offset + reference.end,
         reasons: reference.reason ? [reference.reason] : undefined,
       });
       if (options.systemField) for (const match of content.matchAll(/<\$([A-Z_][A-Z_0-9]*(?:\.[A-Z_][A-Z_0-9]*)*)(?:\[(\d+)\])?>/gi)) {
@@ -335,6 +393,7 @@ export class VariableListScanner {
     }
     const usages = new Map<string, VariableListUsage>();
     const occurrences = new Map<string, VariableListOccurrence[]>();
+    const timerFiles: PersonalTimerFile[] = [];
     const engine = this.options.engine?.() || 'GOM';
     const candidates = createCandidateUsage(engine);
     let scannedFiles = 0;
@@ -349,11 +408,13 @@ export class VariableListScanner {
         if (!cached || cached.stamp !== stamp || cached.text !== document?.text || cached.external || cached.candidates.engine !== engine) {
           const text = document?.text ?? decodeTextFile(await fs.promises.readFile(file)).text;
           if ([...standalone].some(root => inside(file, root)) && !/^\s*(?:\[@|#(?:ACT|IF|SAY)\b|(?:MOV|INC|DEC|SET|CHECK)\s+)/im.test(text)) continue;
-          cached = { stamp, text: document?.text, ...analyzeVariableListFile(text, file, this.options) };
+          cached = { stamp, text: document?.text, timers: scanPersonalTimerFile(file, text, engine),
+            ...analyzeVariableListFile(text, file, this.options) };
           if (cancelled()) return undefined;
           this.cache.set(key, cached);
         }
         scannedFiles++;
+        if (cached.timers) timerFiles.push(cached.timers);
         mergeCandidateUsage(candidates, cached.candidates);
         for (const variable of cached.variables) {
           recordVariableListUsage(usages, variable.name, file, () => ({ type: variable.type, count: 0, files: new Set() }), variable.source);
@@ -368,7 +429,15 @@ export class VariableListScanner {
       if (++processed % 20 === 0) await new Promise<void>(resolve => setImmediate(resolve));
     }
     if (cancelled()) return undefined;
+    if (engine === 'GOM') await recordMagicRegisters(timerFiles, workspaceRoots, documents, this.options.allowFile, errors,
+      (name, file, line, source) => {
+        recordVariableListUsage(usages, name, file, () => ({ type: compactVariableTypeLabel(name), count: 0, files: new Set() }), source);
+        const positions = occurrences.get(name) || [];
+        positions.push({ file, line, source });
+        occurrences.set(name, positions);
+      });
+    if (cancelled()) return undefined;
     for (const key of this.cache.keys()) if (!files.has(key)) this.cache.delete(key);
-    return { usages, occurrences, errors, candidates, scannedFiles };
+    return { usages, occurrences, errors, candidates, scannedFiles, timers: collectPersonalTimers(timerFiles, engine) };
   }
 }

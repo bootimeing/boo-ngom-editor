@@ -1,6 +1,6 @@
 import { EngineId } from '../types';
 import { parseMonGenLine } from './map-entities';
-import { findScriptCommandCallbackReferences, isScriptCommentLine, normalizeStaticDirectCallbackLabel } from './script-labels';
+import { findScriptCommandCallbackReferences, findScriptLabelReferences, isScriptCommentLine, normalizeStaticDirectCallbackLabel, scriptCodeBeforeComment } from './script-labels';
 
 export interface EngineFileCallback {
   label: string;
@@ -13,7 +13,19 @@ export interface EngineFileCallback {
 /** Static fields with a documented file target. All offsets refer to the unmodified line. */
 export function engineFileCallbacks(line: string, filename: string, engine: EngineId, action: boolean): EngineFileCallback[] {
   if (isScriptCommentLine(line)) return [];
-  const clean = line.replace(/(?:^|\s)(?:;|\/\/).*$/, '');
+  const clean = scriptCodeBeforeComment(line);
+  if (engine === 'GOM' && /^\s*#CHILD\s+\d+\/\d+\s/i.test(clean)) {
+    const result: EngineFileCallback[] = [];
+    for (const options of clean.matchAll(/\[([^\[\]]+)\]/g)) {
+      for (const field of options[1].matchAll(/(?:^|;)\s*GROUPQF\s*=\s*(@[^;\s]+)\s*(?=;|$)/gi)) {
+        const label = normalizeStaticDirectCallbackLabel(field[1]);
+        if (!label) continue;
+        const start = options.index! + 1 + field.index! + field[0].indexOf(field[1]);
+        result.push({label, start, end: start + field[1].length, target: 'QFunction-0.txt', strict: true});
+      }
+    }
+    return result;
+  }
   if (/^mongen(?:\.txt)?$/i.test(filename)) {
     const columns = parseMonGenLine(clean, 1)?.columns;
     if (!columns) return [];
@@ -41,11 +53,19 @@ export function engineFileCallbacks(line: string, filename: string, engine: Engi
     }
     return result;
   }
-  if (!action) return [];
-  const result: EngineFileCallback[] = findScriptCommandCallbackReferences(clean, engine).map(ref => ({
+  const result: EngineFileCallback[] = [];
+  if (engine === 'GOM' && /@/.test(clean) && /NPCOPTIONS_|HTTP(?:POST|GET)EX|SHOWPROGRESSBARDLG/i.test(clean)) {
+    for (const ref of findScriptLabelReferences(clean, engine, action)) {
+      if (ref.qFunction === 'required') result.push({
+        label: ref.name, target: 'QFunction-0.txt', start: ref.markerStart, end: ref.end,
+      });
+    }
+  }
+  if (!action) return result;
+  for (const ref of findScriptCommandCallbackReferences(clean, engine)) result.push({
     label: ref.label, target: ref.targetFileName, start: ref.idSpan.start, end: ref.idSpan.end,
     strict: ref.command === 'SELECTBAGITEM' || ref.command === 'SETONTIMERMS',
-  }));
+  });
   if (engine === 'GEE' && /^\s*(?:#(?:ACT|ELSEACT)\s+)?ADDDLG\b/i.test(clean)) {
     for (const match of clean.matchAll(/<COUNTDOWN:(?:<\$[^>]*>|[^<>])*?\/@(\d+)>/gi)) {
       const start = match.index! + match[0].lastIndexOf('/@');

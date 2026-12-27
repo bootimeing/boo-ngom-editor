@@ -54,7 +54,7 @@ function multilineMTextAt(text: string, offset: number): SaySourceRange | undefi
   if (multilineCache?.text !== text) {
     const ranges: SaySourceRange[] = [];
     const openings = /<&?MTEXT:/gi;
-    const section = /^[ \t]*(?:#(?:IF|ACT|ELSEACT|SAY|ELSESAY|OR|AND)\b|\[@)/gim;
+    const section = /^[ \t]*(?:#(?:IF|IFCOUNT|ACT|ELSEACT|SAY|ELSESAY|OR|AND)\b|\[@)/gim;
     for (let open; (open = openings.exec(text));) {
       const bol = Math.max(text.lastIndexOf('\n', open.index - 1), text.lastIndexOf('\r', open.index - 1)) + 1;
       if (/^\s*(?:;|\/\/)|\s\/\//.test(text.slice(bol, open.index))) continue;
@@ -184,6 +184,7 @@ export function buildSayMarkupIndex(entries: readonly ActiveStaticLanguageEntry[
 }
 
 export function sayMarkupTokenFromLabel(label: string): string | undefined {
+  if (/^\\?\$ATTACHWINDOW(?=:|\s|$)/i.test(label.trim())) return '$ATTACHWINDOW';
   return /^(<&?[A-Za-z_][A-Za-z0-9_.]*)/.exec(label.trim())?.[1];
 }
 
@@ -200,6 +201,15 @@ export function sayMarkupParameterMeanings(entry: ActiveStaticLanguageEntry): st
 export function findSayMarkupTokens(line: string, index: SayMarkupIndex): SayMarkupToken[] {
   if (!line || /^\s*(?:;|\/\/)/.test(line)) return [];
   const result: SayMarkupToken[] = [];
+  const attachment = index.get('$ATTACHWINDOW')?.find(entry => entry.id === 'gom-attachwindow');
+  if (attachment) {
+    for (const marker of line.matchAll(/\$ATTACHWINDOW:(?:<\$[^<>]+>|[^$<>\r\n])+\$/gi)) {
+      const start = marker.index!;
+      const markupEnd = start + marker[0].length;
+      result.push({ start, end: start + '$ATTACHWINDOW'.length, text: '$ATTACHWINDOW',
+        markupEnd, bodyEnd: markupEnd - 1, entry: attachment });
+    }
+  }
   const pattern = /<&?[A-Za-z_][A-Za-z0-9_.]*/g;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(line)) !== null) {
@@ -355,8 +365,10 @@ function legacyParameterSpans(line: string, token: SayMarkupToken): SayMarkupPar
   let start = token.end + (line[token.end] === ':' ? 1 : 0);
   let slotIndex = 0;
   let pendingNote = false;
-  const legacyContainer = entry.engines.some(engine => engine === 'GOM' || engine === 'GEE');
-  const declaresContainer = /容器|父子/.test(positional[0]?.meaning ?? '') || entry.id === 'container-newline';
+  const legacyContainer = !['gom-oninit', 'gom-onclick', 'gom-attachwindow'].includes(entry.id)
+    && entry.engines.some(engine => engine === 'GOM' || engine === 'GEE');
+  // INPUTTEXT/INPUTNUM 的首参说明也会提到容器，但它本身仍是输入框编号。
+  const declaresContainer = /^(?:父子|父容器|上层容器|容器)/.test(positional[0]?.meaning ?? '') || entry.id === 'container-newline';
   const textHint = /^<&?text$/i.test(token.text);
   let first = true;
   function finish(until: number) {

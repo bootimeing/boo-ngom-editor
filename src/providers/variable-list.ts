@@ -1,6 +1,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { formatVariableGroupLabel } from '../utils/variable-statistics';
+import type { PersonalTimerServer, TimerPosition } from '../utils/personal-timers';
 import {
   isVariableListFile, VariableListOptions, VariableListScanner, VariableListSnapshot,
   VariableListOccurrence, variableListSourceSummary, variableReferenceKindLabel,
@@ -14,6 +15,49 @@ interface VariableListProviderOptions extends VariableListOptions {
 }
 class VariableListItem extends vscode.TreeItem {
   children?: VariableListItem[];
+}
+
+function timerLocation(label: string, pos: TimerPosition): VariableListItem {
+  const item = new VariableListItem(label, vscode.TreeItemCollapsibleState.None);
+  item.description = `${path.basename(pos.file)}:${pos.line + 1}`;
+  item.tooltip = `${pos.file}:${pos.line + 1}\n${pos.text}`;
+  item.command = { command: 'vscode.open', title: '跳转到脚本', arguments: [vscode.Uri.file(pos.file),
+    { selection: new vscode.Range(pos.line, pos.start, pos.line, pos.end) }] };
+  item.iconPath = new vscode.ThemeIcon('go-to-file');
+  return item;
+}
+
+function timerTree(server: PersonalTimerServer, multiple: boolean): VariableListItem {
+  const root = new VariableListItem('个人定时器', vscode.TreeItemCollapsibleState.Collapsed);
+  root.id = 'personal-timers:' + server.envir;
+  root.description = [server.engine, multiple ? vscode.workspace.asRelativePath(server.envir, true) : '',
+    `已用 ${server.groups.reduce((n, g) => n + g.used, 0)}`].filter(Boolean).join(' · ');
+  root.tooltip = server.envir + '\n已用按有效回调定义去重。只见启停的编号需核对。源码无法判断在线计时状态。';
+  root.iconPath = new vscode.ThemeIcon('watch');
+  root.children = server.groups.map(group => {
+    const node = new VariableListItem(group.title, group.slots.length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
+    node.id = root.id + ':' + group.prefix;
+    node.description = `已用 ${group.used} / ${group.max + 1}` + (group.slots.length > group.used ? ` · 缺定义 ${group.slots.length - group.used}` : '');
+    node.tooltip = `${group.target} 及其静态调用的 QD 入口\n@${group.prefix}0 至 @${group.prefix}${group.max}`;
+    node.children = group.slots.map(slot => {
+      const entry = new VariableListItem('@' + slot.label, vscode.TreeItemCollapsibleState.Collapsed);
+      entry.id = node.id + ':' + slot.label;
+      const status = !slot.definition.length ? '未找到定义' : slot.definition.length > 1 ? '重复定义' : '定义';
+      entry.description = `${status} ${slot.definition.length} · 启动 ${slot.start.length} · 停止 ${slot.stop.length}`;
+      entry.iconPath = new vscode.ThemeIcon(slot.definition.length === 1 ? 'symbol-event' : 'warning');
+      entry.children = [...slot.definition.map(p => timerLocation('定义', p)), ...slot.start.map(p => timerLocation('启动', p)),
+        ...slot.stop.map(p => timerLocation('停止', p))];
+      return entry;
+    });
+    return node;
+  });
+  if (server.notices.length) {
+    const warnings = new VariableListItem(`待核对（${server.notices.length}）`, vscode.TreeItemCollapsibleState.Collapsed);
+    warnings.iconPath = new vscode.ThemeIcon('warning');
+    warnings.children = server.notices.map(n => timerLocation(n.reason, n));
+    root.children.push(warnings);
+  }
+  return root;
 }
 
 function occurrenceEvidence(occurrence: VariableListOccurrence): string {
@@ -116,7 +160,7 @@ export class VariableListProvider implements vscode.TreeDataProvider<VariableLis
       children.push(item);
       groups.set(info.type, children);
     }
-    return [...groups].map(([type, children]) => {
+    const variables = [...groups].map(([type, children]) => {
       children.sort((a, b) => String(a.label).localeCompare(String(b.label), 'zh-CN', { numeric: true }));
       const group = new VariableListItem(formatVariableGroupLabel(type, children.length), vscode.TreeItemCollapsibleState.Collapsed);
       group.id = `variable-group:${type}`;
@@ -124,6 +168,8 @@ export class VariableListProvider implements vscode.TreeDataProvider<VariableLis
       group.iconPath = new vscode.ThemeIcon('folder');
       return group;
     });
+    const timers = snapshot.timers ?? [];
+    return [...timers.map(server => timerTree(server, timers.length > 1)), ...variables];
   }
   dispose(): void {
     this.disposed = true;

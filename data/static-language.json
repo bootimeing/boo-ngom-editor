@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-08-24",
+  "revision": "2026-12-27",
   "saySnippets": [
     {
       "id": "img-absolute",
@@ -436,13 +436,48 @@
       "id": "image-countdown",
       "engineVariants": {
         "GOM": {
-          "label": "<&IMGCOUNTDOWN:S:C:N:GAP:X:Y:M/@LABEL>",
+          "label": "<&IMGCOUNTDOWN:S:C:N:GAP:X:Y:M:H/@LABEL>",
           "snippet": "<&IMGCOUNTDOWN:${1:秒数}:${2:次数}:${3:开始图片}:${4:图片间隔}:${5:X}:${6:Y}:${7:显示格式}/@${8:触发标签}>",
           "description": "使用图片数字显示倒计时",
           "source": {
-            "revision": "2026-07-23",
-            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框内倒计时.htm"
-          }
+            "revision": "2026-12-27",
+            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框内倒计时.htm",
+            "title": "NPC对话框内倒计时",
+            "evidenceLine": 53
+          },
+          "markupAliases": [
+            "<IMGCOUNTDOWN"
+          ],
+          "parameters": [
+            {
+              "description": "倒计时时间，单位秒。"
+            },
+            {
+              "description": "循环次数，0 表示无限。"
+            },
+            {
+              "description": "起始图片索引，依次放置 0～9 和冒号。"
+            },
+            {
+              "description": "数字图片之间的间距。"
+            },
+            {
+              "description": "横向坐标。加 & 时为绝对坐标，否则为排版偏移，单位像素。"
+            },
+            {
+              "description": "纵向坐标。加 & 时为绝对坐标，否则为排版偏移，单位像素。"
+            },
+            {
+              "description": "显示格式。0 或空为时:分:秒，1 按时长动态显示，2 仅显示秒数。"
+            },
+            {
+              "description": "素材库 H 省略或 -1 为 NewopUI.pak。可填 Data 文件名，或 EffectImageList.txt 中从 0 起算的编号。"
+            },
+            {
+              "description": "结束标签。普通 NPC 可用 @标签:秒数:次数，由服务端调度，秒数与次数必须匹配控件，关窗仍执行。"
+            }
+          ],
+          "hoverSnippet": "<&IMGCOUNTDOWN:${1:秒数}:${2:次数}:${3:开始图片}:${4:图片间隔}:${5:X}:${6:Y}:${7:显示格式}:${8:素材库}/@${9:触发标签}>"
         },
         "GEE": {
           "label": "<&IMGCOUNTDOWN:S:C:N:GAP:X:Y:M/@LABEL>",
@@ -758,18 +793,30 @@
       "id": "container-newline",
       "engineVariants": {
         "GOM": {
-          "label": "<NewLine:父容器>",
+          "label": "<NewLine:父容器:AT:X:Y>",
           "snippet": "<NewLine:${1:#L01~}>",
-          "description": "在 NPC 容器中强制换行",
+          "description": "省略行高时按默认行高换行。填写行高可指定像素数，AT:X:Y 可定位下一项。",
           "source": {
-            "revision": "2026-08-24",
-            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm"
+            "revision": "2026-12-27",
+            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+            "title": "NPC对话框容器",
+            "evidenceLine": 568
           },
           "parameters": [
             {
               "description": "父容器编号"
+            },
+            {
+              "description": "行高或 AT。使用 AT 时必须同时给出 X、Y。"
+            },
+            {
+              "description": "距容器左边的像素数，支持负值。"
+            },
+            {
+              "description": "距容器顶边的像素数，支持负值。"
             }
-          ]
+          ],
+          "hoverSnippet": "<NewLine:${1:#box~}:${2:AT}:${3:X}:${4:Y}>"
         },
         "GEE": {
           "label": "<NewLine:父容器>",
@@ -791,12 +838,14 @@
       "id": "container-listview",
       "engineVariants": {
         "GOM": {
-          "label": "<ListView:父子容器:X:Y:宽度:高度:间隔:默认索引:方向:记录位置:预留4:预留5:WZL:滚动条素材...>",
-          "snippet": "<ListView:${1:父子容器}:${2:X}:${3:Y}:${4:宽度}:${5:高度}:${6:子控件间隔}:${7:默认索引}:${8:方向(0竖向/1横向)}:${9:记录滚动位置}:${10:预留4}:${11:预留5}:${12:滚动条WZL序号}:${13:滚动条背景}:${14:上箭头默认}:${15:上箭头移入}:${16:上箭头按下}:${17:滑块默认}:${18:滑块移入}:${19:滑块按下}:${20:下箭头默认}:${21:下箭头移入}:${22:下箭头按下}>",
-          "description": "创建可横向或竖向滚动的 NPC 列表容器；ListView 不可嵌套",
+          "label": "<ListView:父子容器:X:Y:宽度:高度:间隔:默认索引:方向:记录位置:预留4:预留5:WZL:滚动条素材...:横向素材...>",
+          "snippet": "<ListView:${1:父子容器}:${2:X}:${3:Y}:${4:宽度}:${5:高度}:${6:子控件间隔}:${7:默认索引}:${8:方向(Y竖向/1横向/XY双向)}:${9:记录滚动位置}:${10:预留4}:${11:预留5}:${12:滚动条WZL序号}:${13:滚动条背景}:${14:上箭头默认}:${15:上箭头移入}:${16:上箭头按下}:${17:滑块默认}:${18:滑块移入}:${19:滑块按下}:${20:下箭头默认}:${21:下箭头移入}:${22:下箭头按下}>",
+          "description": "滚动列表。嵌套子列表须显式使用 X、Y 或 XY。第 12～22 项为原滚动条素材，第 23～33 项可单独设置横向素材。",
           "source": {
-            "revision": "2026-08-24",
-            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm"
+            "revision": "2026-12-27",
+            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+            "title": "NPC对话框容器",
+            "evidenceLine": 60
           },
           "parameters": [
             {
@@ -821,7 +870,7 @@
               "description": "跳转索引(从0开始)"
             },
             {
-              "description": "方向(0竖向/1横向)"
+              "description": "0 或 Y 竖向，1 或 X 横向，XY 双向。旧数字 2、3 仍为竖向。子列表用 X、Y 或 XY。"
             },
             {
               "description": "记录滚动位置(0/1)"
@@ -864,11 +913,45 @@
             },
             {
               "description": "下箭头按下图片"
+            },
+            {
+              "description": "横向滚动条文件"
+            },
+            {
+              "description": "横向轨道"
+            },
+            {
+              "description": "左箭头默认"
+            },
+            {
+              "description": "左箭头移入"
+            },
+            {
+              "description": "左箭头按下"
+            },
+            {
+              "description": "横向滑块默认"
+            },
+            {
+              "description": "横向滑块移入"
+            },
+            {
+              "description": "横向滑块按下"
+            },
+            {
+              "description": "右箭头默认"
+            },
+            {
+              "description": "右箭头移入"
+            },
+            {
+              "description": "右箭头按下"
             }
           ],
           "markupAliases": [
             "<&ListView"
-          ]
+          ],
+          "hoverSnippet": "<ListView:${1:父子容器}:${2:X}:${3:Y}:${4:宽度}:${5:高度}:${6:子控件间隔}:${7:默认索引}:${8:方向(Y竖向/1横向/XY双向)}:${9:记录滚动位置}:${10:预留4}:${11:预留5}:${12:滚动条WZL序号}:${13:滚动条背景}:${14:上箭头默认}:${15:上箭头移入}:${16:上箭头按下}:${17:滑块默认}:${18:滑块移入}:${19:滑块按下}:${20:下箭头默认}:${21:下箭头移入}:${22:下箭头按下}:${23:横向滚动条文件}:${24:横向轨道}:${25:左箭头默认}:${26:左箭头移入}:${27:左箭头按下}:${28:横向滑块默认}:${29:横向滑块移入}:${30:横向滑块按下}:${31:右箭头默认}:${32:右箭头移入}:${33:右箭头按下}>"
         },
         "GEE": {
           "label": "<ListView:父子容器:X:Y:宽度:高度:间隔:默认索引:方向:预留3:预留4:预留5:WZL:滚动条素材...>",
@@ -956,22 +1039,24 @@
       "id": "monster-preview",
       "engineVariants": {
         "GOM": {
-          "label": "<MONSTER:APPR:RACE:动作:方向:X:Y>",
-          "snippet": "<MONSTER:${1:APPR}:${2:RACE}:${3:动作(0站立/1走/2跑/3攻击/4受击/5死亡/6尸体)}:${4:方向(0-7)}:${5:X}:${6:Y}>",
+          "label": "<MONSTER:APPR:RACEIMG:动作:方向:X:Y>",
+          "snippet": "<MONSTER:${1:APPR}:${2:RACEIMG}:${3:动作(0站立/1走/2跑/3攻击/4受击/5死亡/6尸体)}:${4:方向(0-7)}:${5:X}:${6:Y}>",
           "description": "在 NPC 界面显示怪物外观",
           "source": {
-            "revision": "2026-08-24",
-            "page": "游戏引擎反外挂系统/游戏功能详解/怪物外形调用到NPC界面.htm"
+            "revision": "2026-12-27",
+            "page": "游戏引擎反外挂系统/游戏功能详解/怪物外形调用到NPC界面.htm",
+            "title": "怪物外形调用到NPC界面",
+            "evidenceLine": 14
           },
           "parameters": [
             {
               "description": "APPR"
             },
             {
-              "description": "RACE"
+              "description": "动作类型，对应怪物数据库 RACEIMG。"
             },
             {
-              "description": "动作"
+              "description": "STAND 或 0 站立，WALK 或 1 走动。STANDFIRST、WALKFIRST 固定在对应动作的首帧，也支持原动作编号。"
             },
             {
               "description": "方向(0-7)"
@@ -1019,16 +1104,18 @@
       "id": "user-item-preview",
       "engineVariants": {
         "GOM": {
-          "label": "<UserItem:D:X:Y:Z:W:G:R:H:S:W/@Label>",
+          "label": "<UserItem:D:X:Y:Z:W:G:R:H:S:W:T/@Label>",
           "snippet": "<UserItem:${1:装备位置}:${2:X}:${3:Y}:${4:背景框}:${5:显示对象}:${6:灰化}:${7:对齐方式}:${8:自定义宽度}:${9:内观素材(0Items/1StdItem)}:${10:绘制特效(0/1)}/@${11:标签}>",
           "description": "在 NPC 对话框显示人物身上装备",
           "source": {
-            "revision": "2026-08-24",
-            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框调用身上装备信息.htm"
+            "revision": "2026-12-27",
+            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框调用身上装备信息.htm",
+            "title": "NPC对话框调用身上装备信息",
+            "evidenceLine": 65
           },
           "parameters": [
             {
-              "description": "装备位置"
+              "description": "装备位置。0 衣服、1 武器，时装神佑盒和时装首饰盒首格分别为 53 和 65。"
             },
             {
               "description": "X"
@@ -1058,9 +1145,16 @@
               "description": "绘制物品特效(0/1)"
             },
             {
+              "description": "T 仅作用于自身 71～120 自定义装备位。0 或空允许拖动，点击取下装备。1 禁止拖动，点击可触发 @Label。"
+            },
+            {
               "description": "触发标签"
             }
-          ]
+          ],
+          "markupAliases": [
+            "<&UserItem"
+          ],
+          "hoverSnippet": "<UserItem:${1:装备位置}:${2:X}:${3:Y}:${4:背景框}:${5:显示对象}:${6:灰化}:${7:对齐方式}:${8:自定义宽度}:${9:内观素材(0Items/1StdItem)}:${10:绘制特效(0/1)}:${11:禁止拖动}/@${12:标签}>"
         },
         "GEE": {
           "label": "<UserItem:D:X:Y:Z:W/@Label>",
@@ -2063,11 +2157,13 @@
       "engineVariants": {
         "996PC": {
           "label": "<ListView|children={子节点}|direction=方向|bounce=回弹|margin=间隔>",
-          "snippet": "<ListView|children={${1:子节点ID}}|direction=${2:方向(1竖向/2横向)}|bounce=${3:回弹}|margin=${4:子控件间隔}|cantouch=${5:可滑动(0/1)}|Slider=${6:启用滑块(0/1)}|Sdbg=${7:滑块底图}|Sdupnimg=${8:上或左箭头正常图}|Sdupmimg=${9:上或左箭头悬停图}|Sduppimg=${10:上或左箭头按下图}|Sdnimg=${11:滑块正常图}|Sdmimg=${12:滑块悬停图}|Sdpimg=${13:滑块按下图}|Sddwnimg=${14:下或右箭头正常图}|Sddwmimg=${15:下或右箭头悬停图}|Sddwpimg=${16:下或右箭头按下图}>",
-          "description": "996PC 新 NPC 面板滚动列表容器；ListView 不可嵌套",
+          "snippet": "<ListView|children={${1:子节点ID}}|direction=${2:方向(1竖向/2横向)}|bounce=${3:回弹}|margin=${4:子控件间隔}|cantouch=${5:可滑动(0/1)}|Slider=${6:启用滑块(0/1)}|Sdbg=${7:滑块底图}|Sdupnimg=${8:上或左箭头正常图}|Sdupmimg=${9:上或左箭头悬停图}|Sduppimg=${10:上或左箭头按下图}|Sdnimg=${11:滑块正常图}|Sdmimg=${12:滑块悬停图}|Sdpimg=${13:滑块按下图}|Sddwnimg=${14:下或右箭头正常图}|Sddwmimg=${15:下或右箭头悬停图}|Sddwpimg=${16:下或右箭头按下图}|width=${17:宽度}|height=${18:高度}|reload=${19:0}>",
+          "description": "996PC 新 NPC 面板滚动列表。不可嵌套。需要刷新后保持滚动位置时，把 reload=0 放在宽高参数之后。",
           "source": {
-            "revision": "2026-08-24",
-            "page": "游戏引擎反外挂系统/新NPC界面写法/列表容器ListView.htm"
+            "revision": "2026-12-27",
+            "page": "游戏引擎反外挂系统/新NPC界面写法/列表容器ListView.htm",
+            "title": "列表容器ListView",
+            "evidenceLine": 11
           },
           "parameters": [
             {
@@ -2092,7 +2188,7 @@
             },
             {
               "key": "reload",
-              "description": "刷新面板(0/1)"
+              "description": "填 0 可保持刷新位置，必须写在 width、height 之后。仅新 NPC 界面有效，系统窗口的 #SAY 不适用。"
             },
             {
               "key": "default",
@@ -4954,6 +5050,95 @@
               "description": "百分比高度"
             }
           ]
+        }
+      }
+    },
+    {
+      "id": "gom-full",
+      "engineVariants": {
+        "GOM": {
+          "label": "<FULL>",
+          "snippet": "<FULL>",
+          "description": "在段头下一行顶格单独写，启用本段长页解析，登记末尾按钮和变量。",
+          "source": {
+            "revision": "2026-12-27",
+            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+            "title": "NPC对话框容器",
+            "evidenceLine": 531
+          },
+          "parameters": []
+        }
+      }
+    },
+    {
+      "id": "gom-oninit",
+      "engineVariants": {
+        "GOM": {
+          "label": "<ONINIT:动作列表>",
+          "snippet": "<ONINIT:${1:#详情.HIDE}>",
+          "description": "读取标记时立即执行，只能操作本页已创建的组件。",
+          "source": {
+            "revision": "2026-12-27",
+            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+            "title": "NPC对话框容器",
+            "evidenceLine": 541
+          },
+          "parameters": [
+            {
+              "description": "用英文逗号连接动作，按从左到右的顺序执行。"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "gom-onclick",
+      "engineVariants": {
+        "GOM": {
+          "label": "<ONCLICK:#按钮编号:动作列表>",
+          "snippet": "<ONCLICK:${1:#按钮}:${2:#详情.SHOW}>",
+          "description": "写在按钮创建后，点击时先执行本地动作，再触发按钮绑定的 NPC 标签。",
+          "source": {
+            "revision": "2026-12-27",
+            "page": "游戏引擎反外挂系统/游戏功能详解/NPC对话框容器.htm",
+            "title": "NPC对话框容器",
+            "evidenceLine": 541
+          },
+          "parameters": [
+            {
+              "description": "本页已创建的按钮编号。"
+            },
+            {
+              "description": "用英文逗号连接动作，如 #详情.SHOW,#按钮.HIDE。"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "gom-attachwindow",
+      "engineVariants": {
+        "GOM": {
+          "label": "$ATTACHWINDOW",
+          "snippet": "\\$ATTACHWINDOW:${1:9}:${2:20}:${3:40}\\$",
+          "description": "对话首行顶格写，下一行开始正文。附着在指定父界面，链接在 QFunction 执行。重复指定会更新，正文留空则关闭。每角色最多 27 个内联页。",
+          "parameters": [
+            {
+              "description": "父位置编号或客户端组件名。"
+            },
+            {
+              "description": "相对父位置的 X 像素偏移。"
+            },
+            {
+              "description": "相对父位置的 Y 像素偏移。"
+            }
+          ],
+          "source": {
+            "revision": "2026-12-27",
+            "page": "游戏引擎反外挂系统/游戏功能详解/添加NPC对话框.htm",
+            "title": "添加NPC对话框",
+            "evidenceLine": 104
+          }
         }
       }
     }

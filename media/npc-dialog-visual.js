@@ -20,6 +20,7 @@
   ].map(id => [id, document.getElementById(id)]));
 
   let model = null;
+  let componentState = null;
   let currentPageId = '';
   let selectedElementId = '';
   let zoom = 1;
@@ -41,6 +42,7 @@
   let expandedMenuIds = new Set();
   let menuSelections = new Map();
   let listScrollOffsets = new Map();
+  let listHorizontalOffsets = new Map();
   let listScrollDrag = null;
   let toggleStates = new Map();
   let sliderStates = new Map();
@@ -125,6 +127,7 @@
     ));
     const previousControlSnapshots = new Map((model?.scenes || []).flatMap(scene => (scene.elements || []).map(e => [e.id, JSON.stringify(e.localControlState)])));
     model = nextModel;
+    componentState = null;
     rebuildTemplateDraftGroups();
     if (elements.previewBackButton) elements.previewBackButton.disabled = !model.previewNavigation?.calls?.length;
     if (modelIdentityChanged) currentPageId = '';
@@ -147,6 +150,7 @@
       expandedMenuIds = new Set();
       menuSelections = new Map();
       listScrollOffsets = new Map();
+      listHorizontalOffsets = new Map();
       toggleStates = new Map();
       sliderStates = new Map();
       inputStates = new Map();
@@ -161,6 +165,7 @@
       historyIndex = Math.min(historyIndex, history.length);
       expandedMenuIds = new Set([...expandedMenuIds].filter(id => validElements.has(id)));
       menuSelections = filterRuntimeMap(menuSelections, validElements);
+      listHorizontalOffsets = filterRuntimeMap(listHorizontalOffsets, validElements);
       listScrollOffsets = new Map(
         [...listScrollOffsets].filter(([id]) => validElements.has(id))
       );
@@ -508,6 +513,9 @@
       'send-move-hint': '移动提示',
       'open-upgrade-dialog': '装备升级窗口',
       'open-client-dialog': '客户端窗口',
+      'add-client-control': '创建客户端组件',
+      'set-npc-options': 'NPC 交互选项',
+      'update-npc-components': '更新 NPC 组件',
     }[command] || '未知 #ACT 界面动作';
   }
 
@@ -996,6 +1004,7 @@
 
 
   function resetPreviewState() {
+    componentState = null;
     for (const input of elements.previewInputList?.querySelectorAll('input, [data-preview-draft]') || []) {
       input.dataset.previewDraft = 'false';
       input.removeAttribute('aria-invalid');
@@ -1006,6 +1015,7 @@
     expandedMenuIds = new Set();
     menuSelections = new Map();
     listScrollOffsets = new Map();
+    listHorizontalOffsets = new Map();
     toggleStates = new Map();
     sliderStates = new Map();
     inputStates = new Map();
@@ -1076,9 +1086,68 @@
     elements.conditionSection.classList.toggle('hidden', !conditionText);
     renderBackground(scene.background);
     renderAddDlgWindow(scene.addDlgWindow);
-    for (const element of scene.elements || []) renderCanvasElement(element, scene);
+    if (!componentState || componentState.scene !== scene) {
+      componentState = { scene, hidden: new Set(), images: new Map(), clicks: new Map() };
+      for (const marker of scene.elements || []) {
+        if (!marker.componentActions) continue;
+        if (!marker.componentTriggerId) applyComponentActions(marker);
+        else {
+          const clicks = componentState.clicks;
+          if (!clicks.has(marker.componentTriggerId)) clicks.set(marker.componentTriggerId, []);
+          clicks.get(marker.componentTriggerId).push(marker);
+        }
+      }
+    }
+    for (const element of scene.elements || []) {
+      if (['gom-full', 'gom-oninit', 'gom-onclick'].includes(element.statementId)) continue;
+      renderCanvasElement(componentWithImages(element), scene);
+    }
+    refreshComponentVisibility();
     renderVariableList(scene);
     renderDiagnostics(scene);
+  }
+
+  // 组件动作只改变本页预览。保留隐藏节点，重新显示时输入框的值也会保留。
+  function applyComponentActions(marker) {
+    for (const action of marker.componentActions) {
+      if (action.operation === 'SHOW') componentState.hidden.delete(action.targetId);
+      else if (action.operation === 'HIDE') componentState.hidden.add(action.targetId);
+      else {
+        const layer = marker.assetLayers?.[action.layerIndex];
+        if (!layer) continue;
+        if (!componentState.images.has(action.targetId)) componentState.images.set(action.targetId, {});
+        componentState.images.get(action.targetId)[action.operation] = layer;
+      }
+    }
+  }
+
+  function componentWithImages(element) {
+    const images = componentState.images.get(element.id);
+    if (!images) return element;
+    const updated = { ...element, assetLayers: [...(element.assetLayers || [])] };
+    if (images.IMAGEUP) {
+      updated.assetRef = images.IMAGEUP.assetRef;
+      updated.asset = images.IMAGEUP.asset;
+    }
+    if (images.IMAGEHOT) updated.assetLayers.unshift({ ...images.IMAGEHOT, role: 'hover' });
+    if (images.IMAGEDOWN) updated.assetLayers.unshift({ ...images.IMAGEDOWN, role: 'pressed' });
+    return updated;
+  }
+
+  function refreshComponentVisibility() {
+    if (!componentState?.hidden.size && !componentState?.clicks.size) return;
+    const byId = new Map(componentState.scene.elements.map(element => [element.id, element]));
+    for (const wrapper of elements.dialogCanvas.querySelectorAll('[data-element-id]')) {
+      let item = byId.get(wrapper.dataset.elementId);
+      const seen = new Set();
+      let hidden = false;
+      while (item && !seen.has(item.id)) {
+        if (componentState.hidden.has(item.id)) { hidden = true; break; }
+        seen.add(item.id);
+        item = byId.get(item.parentElementId);
+      }
+      wrapper.style.visibility = hidden ? 'hidden' : '';
+    }
   }
 
   function renderVariableList(scene) {
@@ -1784,6 +1853,16 @@
 
     if (element.assetStateDiagnostics) renderAssetStateDiagnostics(element, wrapper);
     if (element.addButtonPreview) renderAddButtonPreview(element, wrapper);
+    const localMarkers = componentState?.clicks.get(element.id);
+    if (localMarkers) {
+      wrapper.style.cursor = 'pointer';
+      wrapper.addEventListener('click', () => {
+        if (suppressedRuntimeActionClick?.id === element.id && performance.now() <= suppressedRuntimeActionClick.until) return;
+        for (const marker of localMarkers) applyComponentActions(marker);
+        if (localMarkers.some(marker => marker.componentActions.some(action => action.layerIndex !== undefined))) renderScene();
+        else refreshComponentVisibility();
+      });
+    }
     if (element.runtimeActionPreview) renderRuntimeAction(element, wrapper);
 
     bindListWheelInteraction(element, wrapper);
@@ -1886,6 +1965,7 @@
         const delta = current - initial;
         if (parent.containerPreview.direction === 'horizontal') x -= delta;
         else y -= delta;
+        if (parent.containerPreview.direction === 'both') x -= listScrollOffset(parent, true);
       }
       parentId = parent.parentElementId;
     }
@@ -2264,7 +2344,7 @@
     if ((element.localParameterTarget && trigger === 'click') || (element.localDoubleClickTarget && trigger === 'double-click')) {
       const submittedInputs = {};
       const submitAll = (model.engine === 'GOM' && (element.statementId === 'text-link' || element.statementId === 'text-link-params'))
-        || (model.engine === 'GEE' && element.runtimeActionPreview?.submitAllInputs === true);
+        || ((model.engine === 'GEE' || model.engine === 'GOM') && element.runtimeActionPreview?.submitAllInputs === true);
       const currentInputs = [...document.getElementById('dialogCanvas').querySelectorAll('[data-element-id]')]
         .map(node => ({node, element: model?.pages?.find(page => page.id === currentPageId)?.elements?.find(item => item.id === node.dataset.elementId)}));
       for (const entry of currentInputs) {
@@ -2448,8 +2528,10 @@
     wrapper.dataset.monsterStatus = preview.status;
     if (preview.appr !== undefined) wrapper.dataset.monsterAppr = String(preview.appr);
     if (preview.race !== undefined) wrapper.dataset.monsterRace = String(preview.race);
-    if (preview.raceImg !== undefined) wrapper.dataset.monsterRaceImg = String(preview.raceImg);
+    const raceImg = preview.raceImg ?? preview.race;
+    if (raceImg !== undefined) wrapper.dataset.monsterRaceImg = String(raceImg);
     if (preview.action !== undefined) wrapper.dataset.monsterAction = String(preview.action);
+    if (preview.actionName) wrapper.dataset.monsterActionName = preview.actionName;
     if (preview.displayMode !== undefined) {
       wrapper.dataset.monsterDisplayMode = String(preview.displayMode);
     }
@@ -3877,6 +3959,12 @@
     if (preview.createPosition !== undefined) {
       wrapper.dataset.addbuttonCreatePosition = String(preview.createPosition);
     }
+    if (preview.alignment !== undefined) {
+      wrapper.dataset.addbuttonAlignment = String(preview.alignment);
+      const anchor = ['左上', '右上', '左下', '右下', '上中', '下中', '左中', '右中', '居中'][preview.alignment];
+      wrapper.title = [wrapper.title, '相对' + anchor + '偏移，实际父窗口大小由客户端决定'].filter(Boolean).join('；');
+    }
+    if (preview.topmost) wrapper.style.zIndex = '10';
     if (preview.createPositionLabel) {
       wrapper.dataset.addbuttonCreatePositionLabel = preview.createPositionLabel;
     }
@@ -3987,9 +4075,12 @@
     }
 
     const showState = state => {
-      const resolved = layers.has(state) ? state : layers.has('normal') ? 'normal' : layers.keys().next().value;
+      const hideNormal = effects.find(item => item.state === 'normal')?.hideNormalWhenActive;
+      const resolved = layers.has(state) ? state : hideNormal === true ? undefined : 'normal';
       wrapper.dataset.addbuttonEffectState = resolved || '';
-      for (const [candidate, layer] of layers) layer.hidden = candidate !== resolved;
+      for (const [candidate, layer] of layers) {
+        layer.hidden = candidate !== resolved && !(candidate === 'normal' && hideNormal === false);
+      }
     };
     showState('normal');
     wrapper.addEventListener('mouseenter', () => showState('hover'));
@@ -4018,6 +4109,16 @@
 
     const caption = document.createElement('span');
     caption.className = 'button-caption';
+    const style = element.addButtonPreview?.titleStyle;
+    if (style) {
+      Object.assign(caption.style, {
+        left: style.x + 'px', top: style.y + 'px', right: 'auto', bottom: 'auto',
+        fontSize: style.size + 'px', fontFamily: style.font, color: style.color || '',
+        backgroundColor: style.background || '', fontWeight: style.style & 1 ? 'bold' : 'normal',
+        fontStyle: style.style & 2 ? 'italic' : 'normal',
+        textDecoration: [style.style & 4 ? 'underline' : '', style.style & 8 ? 'line-through' : ''].join(' ').trim(),
+      });
+    }
     if (preview.color) caption.style.color = preview.color;
     if (Number.isFinite(Number(preview.fontSize))) {
       caption.style.fontSize = `${Number(preview.fontSize)}px`;
@@ -5196,6 +5297,8 @@
       wrapper.dataset.listRuntimeStatus = runtimeStatus;
       wrapper.dataset.listLocalOnly = preview.localOnly === false ? 'false' : 'true';
       wrapper.dataset.listScrollOffset = String(currentOffset);
+      if (preview.direction === 'both') wrapper.dataset.listScrollOffsetX = String(listScrollOffset(element, true));
+      if (preview.reload !== undefined) wrapper.dataset.listReload = preview.reload ? '1' : '0';
       wrapper.dataset.listContentWidth = String(Number(preview.contentWidth) || 0);
       wrapper.dataset.listContentHeight = String(Number(preview.contentHeight) || 0);
       wrapper.dataset.listViewportClipped = preview.viewportClipped ? 'true' : 'false';
@@ -5315,7 +5418,7 @@
     return parts.join('；');
   }
 
-  function renderListScrollbar(element, wrapper) {
+  function renderListScrollbar(element, wrapper, extraAxis = false) {
     const preview = element.containerPreview;
     if (preview.scrollbarMode === 'client-default') {
       const boundary = document.createElement('span');
@@ -5324,7 +5427,14 @@
       wrapper.appendChild(boundary);
       return;
     }
-    const horizontal = preview.direction === 'horizontal';
+    if (preview.direction === 'both' && !extraAxis) renderListScrollbar(element, wrapper, true);
+    const horizontal = extraAxis || preview.direction === 'horizontal';
+    const scrollLayer = role => {
+      const diagnostic = (preview.scrollbarDiagnostics || []).find(
+        field => field.role === role && (field.axis === 'horizontal') === extraAxis
+      );
+      return diagnostic?.asset ? diagnostic : preview.direction === 'both' ? null : layerFor(element, role);
+    };
     const parts = [
       ['scrollbar', '滚动条底图'],
       ['scroll-start', horizontal ? '向左箭头' : '向上箭头'],
@@ -5333,9 +5443,9 @@
     ].map(([role, label]) => ({
       role,
       label,
-      layer: layerFor(element, role),
-      hover: layerFor(element, `${role}-hover`),
-      pressed: layerFor(element, `${role}-pressed`),
+      layer: scrollLayer(role),
+      hover: scrollLayer(`${role}-hover`),
+      pressed: scrollLayer(`${role}-pressed`),
     }));
     const ready = new Map(parts.filter(part => (
       part.layer?.asset?.status === 'ready' && part.layer.asset.url
@@ -5346,7 +5456,7 @@
     ) || 0);
     const scrollRange = Math.max(0, contentMain - viewportMain);
     const ratio = scrollRange > 0
-      ? Math.max(0, Math.min(1, listScrollOffset(element) / scrollRange))
+      ? Math.max(0, Math.min(1, listScrollOffset(element, horizontal) / scrollRange))
       : 0;
     const startExtent = listScrollbarAssetExtent(ready.get('scroll-start')?.layer?.asset, horizontal);
     const endExtent = listScrollbarAssetExtent(ready.get('scroll-end')?.layer?.asset, horizontal);
@@ -5406,6 +5516,8 @@
     } else {
       details.push('Partial simulation：仅本地滚动预览，不提交服务器，不执行客户端或宿主动作');
     }
+    if (preview.direction === 'both') details.push('双向列表可用滚轮纵向滚动，按住 Shift 滚动可横向移动。');
+    if (preview.reload === false) details.push('reload=0，刷新时保留列表位置。');
     if (preview.rememberScrollPosition === true) {
       details.push('GOM 记录滚动位置仅保留配置；跨真实 NPC 刷新的客户端运行时生命周期无法离线复现');
     }
@@ -5425,10 +5537,14 @@
     wrapper.appendChild(boundary);
   }
 
-  function listScrollOffset(element) {
+  function listScrollMap(element, horizontal) {
+    return horizontal && element.containerPreview?.direction === 'both' ? listHorizontalOffsets : listScrollOffsets;
+  }
+
+  function listScrollOffset(element, horizontal = element.containerPreview?.direction === 'horizontal') {
     const initial = Number(element.containerPreview?.scrollOffset) || 0;
-    const stored = Number(listScrollOffsets.get(element.id));
-    return clampListScrollOffset(element, Number.isFinite(stored) ? stored : initial);
+    const stored = Number(listScrollMap(element, horizontal).get(element.id));
+    return clampListScrollOffset(element, Number.isFinite(stored) ? stored : initial, horizontal);
   }
 
   function listInteractionDisabled(element) {
@@ -5441,9 +5557,8 @@
         && Boolean(preview.dynamicFields?.length || preview.invalidFields?.length));
   }
 
-  function listScrollRange(element) {
+  function listScrollRange(element, horizontal) {
     const preview = element.containerPreview || {};
-    const horizontal = preview.direction === 'horizontal';
     const viewportMain = Math.max(0, Number(horizontal ? element.width : element.height) || 0);
     const contentMain = Math.max(0, Number(
       horizontal ? preview.contentWidth : preview.contentHeight
@@ -5451,23 +5566,22 @@
     return Math.max(0, contentMain - viewportMain);
   }
 
-  function clampListScrollOffset(element, value) {
-    return Math.max(0, Math.min(listScrollRange(element), Number(value) || 0));
+  function clampListScrollOffset(element, value, horizontal) {
+    return Math.max(0, Math.min(listScrollRange(element, horizontal), Number(value) || 0));
   }
 
-  function setListScrollOffset(element, value) {
-    const next = clampListScrollOffset(element, value);
-    const current = listScrollOffset(element);
+  function setListScrollOffset(element, value, horizontal) {
+    const next = clampListScrollOffset(element, value, horizontal);
+    const current = listScrollOffset(element, horizontal);
     if (Math.abs(next - current) < .01) return false;
-    listScrollOffsets.set(element.id, next);
+    listScrollMap(element, horizontal).set(element.id, next);
     renderScene();
     renderInspector();
     return true;
   }
 
-  function listScrollStep(element) {
+  function listScrollStep(element, horizontal) {
     const preview = element.containerPreview || {};
-    const horizontal = preview.direction === 'horizontal';
     const children = (currentScene()?.elements || []).filter(candidate => (
       candidate.parentElementId === element.id
     ));
@@ -5487,7 +5601,8 @@
     wrapper.addEventListener('wheel', event => {
       if (event.defaultPrevented || event.ctrlKey) return;
       for (const list of lists) {
-        const horizontal = list.containerPreview.direction === 'horizontal';
+        const horizontal = list.containerPreview.direction === 'horizontal' ||
+          (list.containerPreview.direction === 'both' && (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)));
         const primary = horizontal
           ? (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY)
           : event.deltaY;
@@ -5495,7 +5610,7 @@
         const unit = event.deltaMode === 1 ? 16
           : event.deltaMode === 2 ? Number(horizontal ? list.width : list.height) || 1
           : 1 / Math.max(.1, zoom);
-        if (!setListScrollOffset(list, listScrollOffset(list) + primary * unit)) continue;
+        if (!setListScrollOffset(list, listScrollOffset(list, horizontal) + primary * unit, horizontal)) continue;
         event.preventDefault();
         event.stopPropagation();
         break;
@@ -5513,6 +5628,7 @@
         x: touch.clientX,
         y: touch.clientY,
         offset: listScrollOffset(element),
+        offsetX: listScrollOffset(element, true),
       };
     }, { passive: true });
     wrapper.addEventListener('touchmove', event => {
@@ -5523,7 +5639,10 @@
       const delta = horizontal ? touchStart.x - touch.clientX : touchStart.y - touch.clientY;
       event.preventDefault();
       event.stopPropagation();
-      setListScrollOffset(element, touchStart.offset + delta / Math.max(.1, zoom));
+      if (element.containerPreview.direction === 'both') {
+        setListScrollOffset(element, touchStart.offsetX + (touchStart.x - touch.clientX) / Math.max(.1, zoom), true);
+      }
+      setListScrollOffset(element, touchStart.offset + delta / Math.max(.1, zoom), horizontal);
     }, { passive: false });
     wrapper.addEventListener('touchend', () => { touchStart = null; }, { passive: true });
     wrapper.addEventListener('touchcancel', () => { touchStart = null; }, { passive: true });
@@ -5539,7 +5658,7 @@
         event.preventDefault();
         event.stopPropagation();
         const direction = role === 'scroll-start' ? -1 : 1;
-        setListScrollOffset(element, listScrollOffset(element) + direction * listScrollStep(element));
+        setListScrollOffset(element, listScrollOffset(element, horizontal) + direction * listScrollStep(element, horizontal), horizontal);
       });
       return;
     }
@@ -5552,7 +5671,7 @@
         elementId: element.id,
         horizontal,
         client: horizontal ? event.clientX : event.clientY,
-        offset: listScrollOffset(element),
+        offset: listScrollOffset(element, horizontal),
         scrollRange,
         thumbTravel,
       };
@@ -5649,7 +5768,7 @@
       const client = listScrollDrag.horizontal ? event.clientX : event.clientY;
       const delta = (client - listScrollDrag.client) / Math.max(.1, zoom);
       const offsetDelta = delta * listScrollDrag.scrollRange / listScrollDrag.thumbTravel;
-      setListScrollOffset(element, listScrollDrag.offset + offsetDelta);
+      setListScrollOffset(element, listScrollDrag.offset + offsetDelta, listScrollDrag.horizontal);
       return;
     }
     if (!drag) return;
@@ -6010,6 +6129,8 @@
   }
 
   function formatConditionsDetailed(scene) {
+    if (scene.countExpression) return '#IFCOUNT(' + scene.countExpression + ')\n' + (scene.conditions || []).join('\n');
+    if (scene.requiredCount === 0) return '#IFCOUNT(0) 直接通过';
     if (scene.requiredCount !== undefined) return `${scene.requiredCount === 1 ? '满足任意一项' : `至少满足 ${scene.requiredCount} 项`}：\n${(scene.conditions || []).join('\n')}`;
     return (scene.conditions || []).map((condition, index) => {
       if (index === 0) return condition;
@@ -6019,6 +6140,8 @@
   }
 
   function formatConditions(scene) {
+    if (scene.countExpression) return '#IFCOUNT(' + scene.countExpression + ')\n' + (scene.conditions || []).join('\n');
+    if (scene.requiredCount === 0) return '#IFCOUNT(0) 直接通过';
     if (scene.requiredCount !== undefined) return `${scene.requiredCount === 1 ? '满足任意一项' : `至少满足 ${scene.requiredCount} 项`}：\n${(scene.conditions || []).map(formatConditionCompact).join('\n')}`;
     return (scene.conditions || []).map((condition, index) => {
       const compact = formatConditionCompact(condition);

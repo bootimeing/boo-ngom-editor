@@ -31,7 +31,7 @@ export interface CommandParameterDescription {
 
 type CommandResolver<T> = (typedName: string) => T | undefined;
 
-const DIRECTIVE_PATTERN = /^#(?:IF|ACT|SAY|ELSEACT|ELSESAY|OR|AND)\b/i;
+const DIRECTIVE_PATTERN = /^#(?:IF|IFCOUNT|ACT|SAY|ELSEACT|ELSESAY|OR|AND)\b/i;
 const COMMAND_PATTERN = /^[A-Za-z_][A-Za-z0-9_.]*/;
 
 export function findScriptCommandInvocations<T>(

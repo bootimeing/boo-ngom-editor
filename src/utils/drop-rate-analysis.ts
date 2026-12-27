@@ -27,6 +27,13 @@ export interface DropGroup {
   clearVariables?: boolean;
   trigger?: string;
   ignoresMultiplier: boolean;
+  draws?: number;
+  unique?: boolean;
+  pool?: string;
+  pity?: number;
+  pityStep?: number;
+  groupQf?: string;
+  resetOnSuccess?: boolean;
 }
 export interface DropAnalysisRow {
   source?: DropSourceLocation;
@@ -37,6 +44,7 @@ export interface DropAnalysisRow {
   trigger?: string;
   sourceRate: string;
   baselineFraction?: string;
+  approximateBaseline?: string;
   formula: string[];
   runtimeReasons: string[];
   unknownReasons: string[];
@@ -91,6 +99,49 @@ export function dropSourceLine(raw: string): string {
   return raw.trim();
 }
 
+/** Keep policy fields separate from comparisons and per-item QF. Never run a gate here. */
+function parseGomChildOptions(source: string, group: DropGroup, errors: string[]): void {
+  const seen = new Set<string>();
+  const checks: string[] = [];
+  for (const entry of source.split(';')) {
+    const field = /^\s*(DRAW|UNIQUE|POOL|PITY|PITYSTEP|GROUPQF)\s*=\s*(.*?)\s*$/i.exec(entry);
+    if (!field) { checks.push(entry); continue; }
+    const key = field[1].toUpperCase(), value = field[2];
+    if (seen.has(key)) { errors.push('分组参数重复 ' + key); continue; }
+    seen.add(key);
+    if (key === 'POOL' && /^[^\s,;|=]+$/u.test(value)) group.pool = value;
+    else if (key === 'GROUPQF' && /^@[^\s,;|=]+$/u.test(value)) group.groupQf = value;
+    else if (key === 'UNIQUE' && /^[01]$/.test(value)) group.unique = value === '1';
+    else if (/^\d+$/.test(value) && Number.isSafeInteger(Number(value))) {
+      const n = Number(value);
+      if (key === 'DRAW' && n >= 1 && n <= 1000) group.draws = n;
+      else if (key === 'PITY') group.pity = n;
+      else if (key === 'PITYSTEP') group.pityStep = n;
+      else errors.push('分组数值无效 ' + entry);
+    } else errors.push('分组参数无效 ' + entry);
+  }
+  group.condition = checks.join(';').trim() || undefined;
+  if (!checks.length) return;
+  let text = group.condition || '';
+  const tail = /,\s*([0-7])(?:\s*,\s*(@[^\s,;|]+))?\s*$/.exec(text);
+  if (tail) {
+    group.inheritanceMask = Number(tail[1]);
+    group.trigger = tail[2];
+    text = text.slice(0, tail.index);
+  }
+  group.conditionMode = /\|\s*OR\s*$/i.test(text) ? 'or' : 'and';
+  const comparisons = text.replace(/\|\s*OR\s*$/i, '').split(/[,;]/);
+  const operand = (value: string) => {
+    const variable = /^([PDMNIGUJ])(\d{1,3})$/i.exec(value);
+    return variable ? Number(variable[2]) <= (/^[UJ]$/i.test(variable[1]) ? 254 : 999)
+      : /^(?:-?\d+|N\$[\p{L}\p{N}_]+|<\$[^<>]+>)$/iu.test(value);
+  };
+  if (comparisons.length > 10 || !comparisons.every(check => {
+    const pair = /^\s*(<\$[^<>]+>|[^<>=\s]+)\s*(?:<=|>=|<>|=|<|>)\s*(\S+)\s*$/.exec(check);
+    return pair && operand(pair[1]) && operand(pair[2]);
+  })) errors.push('新 GOM 组条件或继承参数未能确认');
+}
+
 function parseGroup(raw: string, line: number, engine: EngineId): Node {
   const group: DropGroup = { raw, line, random: false, ignoresMultiplier: false };
   const node: Node = { group, children: [], unknown: [] };
@@ -110,7 +161,8 @@ function parseGroup(raw: string, line: number, engine: EngineId): Node {
   if (condition) {
     rest = rest.replace(condition[0], '').trim();
     group.condition = condition[1];
-    if (engine === 'GEE' && !isIf) {
+    if (engine === 'GOM' && !isIf) parseGomChildOptions(condition[1], group, node.unknown);
+    else if (engine === 'GEE' && !isIf) {
       const [expression, inherit = '0', trigger, ...extra] = condition[1].split(',').map(s => s.trim());
       const [checks, mode, ...modes] = expression.split('|');
       group.conditionMode = mode?.toUpperCase() === 'OR' ? 'or' : 'and';
@@ -130,6 +182,7 @@ function parseGroup(raw: string, line: number, engine: EngineId): Node {
   } else if (isIf) node.unknown.push('#IF 缺少爆率比较条件');
   for (const token of rest.split(/\s+/).filter(Boolean)) {
     if (token.toUpperCase() === 'RANDOM') group.random = true;
+    else if (engine === 'GOM' && isIf && token.toUpperCase() === 'RESET=SUCCESS') group.resetOnSuccess = true;
     else if (token.toUpperCase() === 'BURSTRATE' && engine !== '996PC') group.ignoresMultiplier = true;
     else node.unknown.push(`未证实分组参数：${token}`);
   }
@@ -350,7 +403,13 @@ export function analyzeDropRates(text: string, engine: EngineId): DropAnalysis {
     if (group?.condition) reasons.push(`条件待判定：[${group.condition}]`);
     if (group?.trigger) reasons.push(`触发 ${group.trigger} 未执行`);
     if (group?.inheritanceMask !== undefined) reasons.push(`继承主人变量位掩码 ${group.inheritanceMask}，击杀者状态未知`);
-    if (group?.clearVariables) reasons.push('命中后清变量，后续条件状态未模拟');
+    if (group?.clearVariables) reasons.push(group.resetOnSuccess ? '发放成功才清变量，后续状态未模拟' : '命中后清变量，后续条件状态未模拟');
+    if (group?.groupQf) reasons.push('GROUPQF=' + group.groupQf + ' 整组检查一次，资格未知');
+    if (group?.pool) reasons.push('POOL=' + group.pool + ' 同角色同名池共享，当前进度未知');
+    if (group?.pity !== undefined) reasons.push(group.pity ? 'PITY=' + group.pity + ' 次合格未获得后下次必过组几率，仍受限爆与脚本影响' : 'PITY=0 关闭次数保底');
+    if (group?.pityStep !== undefined) reasons.push('PITYSTEP=' + group.pityStep + ' 每次合格未获得后增加对应百分点，基准按零进度');
+    if (group?.draws !== undefined || group?.unique !== undefined) reasons.push('DRAW=' + (group.draws ?? 1) + ' 按该行至少抽中一次计算'
+      + (group.unique ? '，UNIQUE=1 同名去重且不补抽' : '，允许重复'));
     if (group?.ignoresMultiplier) reasons.push('BURSTRATE：该分组子爆率不计人物倍率');
     let chance = incoming;
     const steps = [...formula];
@@ -363,18 +422,44 @@ export function analyzeDropRates(text: string, engine: EngineId): DropAnalysis {
       if (!row.unknownReasons.length) row.baselineFraction = fraction(chance);
       return;
     }
+    if (group && !group.random && (group.draws !== undefined || group.unique !== undefined)) errors.push('DRAW 和 UNIQUE 仅按 RANDOM 组核算');
     if (group?.random && node.children.some(child => !child.group && !child.row)) errors.push('RANDOM 候选含未展开/未知节点，候选总数不能确定');
     const totalWeight = group?.random ? node.children.reduce((sum, child) => sum + (child.weight ?? 1n), 0n) : 0n;
+    const draws = group?.draws || 1;
+    const itemCounts = new Map<string, number>();
+    if (group?.unique) for (const child of node.children) {
+      const name = child.row?.item.toLowerCase();
+      if (name) itemCounts.set(name, (itemCounts.get(name) || 0) + 1);
+    }
     for (const child of node.children) {
-      const selection: Fraction = group?.random ? [child.weight ?? 1n, totalWeight] : ONE;
+      let selection: Fraction = group?.random ? [child.weight ?? 1n, totalWeight] : ONE;
+      // Deduplication does not retry. The per-row chance is 1 - (1 - weight/total)^draws.
+      // Bound fraction size for large pools. Avoid constructing huge decimal strings in reports.
+      let approximate: string | undefined;
+      if (group?.random && draws > 1) {
+        if (draws * totalWeight.toString().length <= 80) {
+          const denominator = totalWeight ** BigInt(draws);
+          selection = [denominator - (totalWeight - selection[0]) ** BigInt(draws), denominator];
+        } else {
+          const probability = -Math.expm1(draws * Math.log1p(-Number(selection[0]) / Number(totalWeight)));
+          const percent = Number(chance[0]) / Number(chance[1]) * probability * 100;
+          if (Number.isFinite(percent)) approximate = '约 ' + Number(percent.toPrecision(7)) + '%';
+          else approximate = '超出数值范围';
+        }
+      }
       const childChance = multiply(chance, selection);
-      const childSteps = group?.random ? [...steps, `随机选一 ${fraction(selection)}`] : steps;
+      const childSteps = group?.random ? [...steps, draws === 1 ? `随机选一 ${fraction(selection)}` : approximate ? `至少一次 1−(1−${fraction(selection)})^${draws}` : `至少一次 ${fraction(selection)}`] : steps;
       // GXX skips a selected nested group's gate, but this is not proof for
       // every supported engine/version. Keep that combination unquantified.
       const childErrors = group?.random && child.group
         ? [...errors, 'RANDOM 内嵌分组的选择/几率规则待目标引擎实测'] : errors;
-      walk(child, childChance, childSteps, childErrors, reasons,
+      const duplicate = child.row && draws > 1 && (itemCounts.get(child.row.item.toLowerCase()) || 0) > 1;
+      walk(child, childChance, childSteps, duplicate ? [...childErrors, '同名去重涉及多个候选行，无法独立核算'] : childErrors, reasons,
         Boolean(group?.random && child.row && engine !== 'GEE'));
+      if (approximate && child.row && !child.row.unknownReasons.length) {
+        delete child.row.baselineFraction;
+        child.row.approximateBaseline = approximate;
+      }
     }
   }
   walk(root, ONE, [], [], []);
@@ -387,12 +472,14 @@ function cell(value: string): string {
 export function dropAnalysisMarkdown(result: DropAnalysis, sourceName = ''): string {
   const lines = ['# 爆率基准分析', '', `引擎：${result.engine} 来源：${cell(sourceName)}`, '',
     '只读分析副本，不修改源文件。基准命中率按人物倍率=1、列出的条件已满足计算；不含限爆、击杀者、QF/ALLOWDROP 和实时变量影响，不能当作最终掉落率。', '',
-    result.engine === 'GEE' ? '翎风 RANDOM：随机选一项后，仍判断该物品的子爆率。' : '当前引擎 RANDOM：随机选一项，忽略所选物品的子爆率。', '',
+    result.engine === 'GEE' ? '翎风 RANDOM 随机选一项后仍判断该物品的子爆率。'
+      : result.engine === 'GOM' ? 'RANDOM 每抽选一项，忽略该物品的子爆率。多抽按至少命中该行一次计算，保底按零进度计算。'
+      : '996PC RANDOM 随机选一项，忽略该物品的子爆率。', '',
     '| 来源行 | 标签 | 物品 | 源几率 | 数量 | 基准命中率 | 条件与边界 |', '| --- | --- | --- | --- | --- | --- | --- |'];
   for (const row of result.rows) {
     const location = row.source ? `${row.source.filePath}:${row.source.line}` : String(row.line);
     const via = row.source?.callChain?.map(site => `${site.filePath}:${site.line} → ${site.label}`).join(' → ');
-    lines.push(`| ${cell(location)} | ${cell(row.section)} | ${cell(row.item)} | ${cell(row.sourceRate)} | ${cell(row.quantity || '—')} | ${row.baselineFraction || '未计算'} | ${cell([...row.runtimeReasons, ...row.unknownReasons, ...(via ? [`调用链：${via}`] : [])].join('；') || '仅基准，无运行时状态')} |`);
+    lines.push(`| ${cell(location)} | ${cell(row.section)} | ${cell(row.item)} | ${cell(row.sourceRate)} | ${cell(row.quantity || '—')} | ${row.baselineFraction || row.approximateBaseline || '未计算'} | ${cell([...row.runtimeReasons, ...row.unknownReasons, ...(via ? [`调用链：${via}`] : [])].join('；') || '仅基准，无运行时状态')} |`);
   }
   lines.push('', '各行可能共享随机选择或条件，不能直接相加为总掉落概率；本报告不生成伪精确总概率。');
   if (result.external) lines.push('', `外部 CALL：展开 ${result.external.expandedCalls} 处，未展开 ${result.external.unresolvedCalls} 处；只读 ${result.external.filesRead} 个文件。CALLEX 不借用 NPC 预处理规则。`);

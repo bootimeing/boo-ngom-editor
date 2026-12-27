@@ -29,7 +29,7 @@ export type StaticNumericOperator = 'INC' | 'DEC' | 'MUL' | 'DIV';
  * Evidence: data/audit-report/language-accuracy-final.json commands.FORMULATION
  * (GOM/GEE), resolvedLanguage.engines['996PC'].FORMULATION documentation.
  */
-export function evaluateStaticFormula(expression: string, engine?: EngineId): string | undefined {
+export function evaluateStaticFormula(expression: string, engine?: EngineId, mode?: string): string | undefined {
   if (typeof expression !== 'string' || expression.length > MAX_EXPRESSION_LENGTH) return undefined;
   const parser = new StaticFormulaParser(expression);
   const value = parser.parse();
@@ -38,6 +38,15 @@ export function evaluateStaticFormula(expression: string, engine?: EngineId): st
   // intermediate is not exactly binary-representable, refuse unstable rounding
   // boundaries instead of turning a possible +/- floating error into a U index.
   if (parser.hasInexactIntermediate && !parser.isRoundingStable(value)) return undefined;
+  if (engine === 'GOM' && mode === '1') return integerResult(value.numerator / value.denominator);
+  if (engine === 'GOM' && mode === '0') {
+    // Numeric outputs keep the integer part after rounding to two decimals.
+    const magnitude = value.numerator < 0n ? -value.numerator : value.numerator;
+    const scaled = magnitude * 100n;
+    if ((scaled % value.denominator) * 2n === value.denominator) return undefined;
+    const cents = (2n * scaled + value.denominator) / (2n * value.denominator);
+    return integerResult((value.numerator < 0n ? -cents : cents) / 100n);
+  }
   if (value.denominator === 1n) {
     if (parser.hasInexactIntermediate && engine !== 'GOM' && engine !== '996PC') return undefined;
     return value.numerator.toString();

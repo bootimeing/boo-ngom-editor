@@ -1,5 +1,5 @@
 import { EngineId } from '../types';
-import { findScriptCommandInvocations, ScriptTextSpan } from './command-arguments';
+import { findScriptCommandInvocations, ScriptCommandInvocation, ScriptTextSpan } from './command-arguments';
 
 export type ScriptLabelReferenceKind = 'ui' | 'goto';
 
@@ -34,11 +34,19 @@ export interface ScriptLabelResolutionOptions {
   isQFunctionLabelDefined?: (normalizedName: string) => boolean;
 }
 
-export type ScriptCommandCallbackKind = 'timer' | 'button' | 'addDlg';
+export type ScriptCommandCallbackKind = 'timer' | 'button' | 'addDlg' | 'control' | 'hook';
+
+const HOOK_LABELS = {
+  SETPHYSICALATTACKHOOK: 'HookAttack', SETMAGICATTACKHOOK: 'HookMagic',
+  SETPHYSICALSTRUCKHOOK: 'HookStruck', SETMAGICSTRUCKHOOK: 'HookMagicStruck',
+} as const;
+type TimerCommand = `SET${'ON' | 'OFF'}TIMER${'' | 'EX' | 'MS'}`;
+type CallbackCommand = TimerCommand | 'ADDBUTTON' | 'ADDBUTTONEX' | 'ADDDLG' | 'SELECTBAGITEM'
+  | 'ADDCLIENTCONTROL' | keyof typeof HOOK_LABELS;
 
 export interface ScriptCommandCallbackReference {
   kind: ScriptCommandCallbackKind;
-  command: 'SETONTIMER' | 'SETONTIMERMS' | 'ADDBUTTON' | 'ADDDLG' | 'SELECTBAGITEM';
+  command: CallbackCommand;
   id: string;
   label: string;
   targetFileName: 'QManage.txt' | 'QFunction-0.txt';
@@ -46,59 +54,21 @@ export interface ScriptCommandCallbackReference {
   idSpan: ScriptTextSpan;
 }
 
-interface NumericScriptCommandCallbackRule {
-  valueKind: 'numeric';
-  kind: 'timer' | 'button';
-  command: 'SETONTIMER' | 'SETONTIMERMS' | 'ADDBUTTON';
-  engine?: EngineId;
-  argumentIndex: number;
-  labelPrefix: 'OnTimer' | 'OnTimerMS' | 'ButtonClick';
-  targetFileName: ScriptCommandCallbackReference['targetFileName'];
+export interface PersonalTimerRule {
+  prefix: 'OnTimer' | 'OnTimerEx' | '_@OnTimerEx' | 'OnTimerMS';
+  target: ScriptCommandCallbackReference['targetFileName'];
+  max: number;
 }
 
-interface DirectLabelScriptCommandCallbackRule {
-  valueKind: 'direct-label';
-  kind: 'addDlg';
-  command: 'ADDDLG' | 'SELECTBAGITEM';
-  argumentIndex: number;
-  engine: 'GOM';
-  targetFileName: 'QFunction-0.txt';
+/** Keep navigation, the outline and the variable panel on the same numbering rules. */
+export function personalTimerRules(engine: EngineId): PersonalTimerRule[] {
+  const rules: PersonalTimerRule[] = [
+    { prefix: 'OnTimer', target: 'QManage.txt', max: 255 },
+    { prefix: engine === '996PC' ? 'OnTimerMS' : 'OnTimerEx', target: 'QManage.txt', max: engine === 'GOM' ? 30 : 9 },
+  ];
+  if (engine === 'GOM') rules.push({ prefix: '_@OnTimerEx', target: 'QFunction-0.txt', max: 30 });
+  return rules;
 }
-
-type ScriptCommandCallbackRule =
-  | NumericScriptCommandCallbackRule
-  | DirectLabelScriptCommandCallbackRule;
-
-const SCRIPT_COMMAND_CALLBACK_RULES: readonly ScriptCommandCallbackRule[] = [
-  {valueKind: 'numeric', kind: 'timer', command: 'SETONTIMERMS', argumentIndex: 0,
-    labelPrefix: 'OnTimerMS', targetFileName: 'QManage.txt', engine: '996PC'},
-  {valueKind: 'direct-label', kind: 'addDlg', command: 'SELECTBAGITEM', argumentIndex: 0,
-    engine: 'GOM', targetFileName: 'QFunction-0.txt'},
-  {
-    valueKind: 'numeric',
-    kind: 'timer',
-    command: 'SETONTIMER',
-    argumentIndex: 0,
-    labelPrefix: 'OnTimer',
-    targetFileName: 'QManage.txt',
-  },
-  {
-    valueKind: 'numeric',
-    kind: 'button',
-    command: 'ADDBUTTON',
-    argumentIndex: 1,
-    labelPrefix: 'ButtonClick',
-    targetFileName: 'QFunction-0.txt',
-  },
-  {
-    valueKind: 'direct-label',
-    kind: 'addDlg',
-    command: 'ADDDLG',
-    argumentIndex: 7,
-    engine: 'GOM',
-    targetFileName: 'QFunction-0.txt',
-  },
-];
 
 // Fixed-position script callbacks, verified against each engine's help.
 // 996PC documents DelayCall, but its DelayGoto entry has no verified signature.
@@ -114,6 +84,11 @@ const LABEL_CALLBACK_COMMANDS: readonly {
   { name: 'SENDDELAYMSG', argument: 4, engines: ['GOM', 'GEE', '996PC'], qFunction: 'fallback' },
   { name: 'HTTPPOST', argument: 3, engines: ['GEE'] },
   { name: 'HTTPGET', argument: 1, engines: ['GEE'] },
+  { name: 'HTTPGETEX', argument: 1, engines: ['GOM'] },
+  { name: 'HTTPPOSTEX', argument: 3, engines: ['GOM'] },
+  { name: 'OPENINPUTBOX', argument: 0, engines: ['GOM'] },
+  { name: 'MESSAGEBOX', argument: 1, engines: ['GOM'] },
+  { name: 'SHOWPROGRESSBARDLG', argument: 1, engines: ['GOM'], qFunction: 'required' },
   { name: 'PLAYDICE', argument: 1, engines: ['GOM'] },
   { name: 'LOOPBAGITEMS', argument: 0, engines: ['996PC'] },
 ];
@@ -238,65 +213,109 @@ export function normalizeScriptLabelKey(label: string): string {
   return label.trim().toUpperCase();
 }
 
-/**
- * 找出静态命令参数派生的引擎回调标签。
- *
- * 只接受当前帮助已核验的 SETONTIMER、ADDBUTTON 旧命令格式，以及
- * 新 GOM ADDDLG 第 8 参数的直接 @QF字段。相似命令、变量、表达式、
- * 负数以及非 GOM 的 AddDlg 不会被静态猜测。
- */
+function callbackInvocation(lineText: string, engine: EngineId): ScriptCommandInvocation<CallbackCommand> | undefined {
+  const directive = /^\s*#([A-Za-z]+)/.exec(lineText)?.[1].toUpperCase();
+  if (directive && directive !== 'ACT' && directive !== 'ELSEACT') return undefined;
+  return findScriptCommandInvocations(scriptCodeBeforeComment(lineText), typed => {
+    const name = typed.toUpperCase();
+    if (name === 'ADDBUTTON' || /^SET(?:ON|OFF)TIMER$/.test(name)
+      || (engine === '996PC' ? /^SET(?:ON|OFF)TIMERMS$/ : /^SET(?:ON|OFF)TIMEREX$/).test(name)
+      || (engine === 'GOM' && (/^(?:ADDBUTTONEX|ADDDLG|SELECTBAGITEM|ADDCLIENTCONTROL)$/.test(name)
+        || Object.prototype.hasOwnProperty.call(HOOK_LABELS, name)))) return name as CallbackCommand;
+    return undefined;
+  }).find(invocation => invocation.form === 'line');
+}
+
+function timerRule(invocation: ScriptCommandInvocation<CallbackCommand>, engine: EngineId) {
+  const args = invocation.arguments;
+  const rules = personalTimerRules(engine);
+  const command = invocation.command;
+  if (command.endsWith('TIMER')) return rules[0];
+  const index = command.startsWith('SETON') ? 4 : 1;
+  // QF is positional. A misplaced selector cannot establish a QM or a QF callback.
+  if (args.some((arg, i) => i !== index && /^QF$/i.test(arg.text))) return undefined;
+  const selector = args[index];
+  if (!selector) return rules[1];
+  return /^QF$/i.test(selector.text) ? rules[2] : undefined;
+}
+
+/** Include unresolved operands for statistics, never turn them into definition links. */
+export function personalTimerOperation(lineText: string, engine: EngineId) {
+  const invocation = callbackInvocation(lineText, engine);
+  if (!invocation || !/^SET(?:ON|OFF)TIMER/.test(invocation.command)) return undefined;
+  const rule = timerRule(invocation, engine);
+  const idSpan = invocation.arguments[0] || invocation.commandSpan;
+  const id = rule && staticId(idSpan.text, 0, rule.max);
+  return { rule, id, idSpan, command: invocation.command };
+}
+
+function firstPackedField(span: ScriptTextSpan): ScriptTextSpan {
+  const text = span.text.split('|', 1)[0];
+  return { start: span.start, end: span.start + text.length, text };
+}
+
+function controlCallbacks(invocation: ScriptCommandInvocation<CallbackCommand>): ScriptCommandCallbackReference[] {
+  const [mode, packed, explicit] = invocation.arguments;
+  if (!packed || /^(?:MODIFY|VISIBLE|ENABLED)$/i.test(mode.text)) return [];
+  const fields = packed.text.split('|');
+  const combo = /^COMBO$/i.test(mode.text);
+  if (combo ? fields.length !== 10 || fields[7] !== '1' : fields.length !== 12 || fields[8] !== '1') return [];
+  const name = firstPackedField(packed);
+  if (!name.text || /[<>$]/.test(name.text) || (!combo && !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name.text))) return [];
+  const label = normalizeStaticDirectCallbackLabel(explicit?.text ?? '@ControlClick_' + name.text);
+  if (!label) return [];
+  if (combo && (!fields[9] || /[<$]|^#|##|#$/.test(fields[9]))) return [];
+  return (combo ? fields[9].split('#') : ['']).map((_, index) => ({
+    kind: 'control', command: 'ADDCLIENTCONTROL', commandSpan: invocation.commandSpan,
+    idSpan: explicit ?? name, id: name.text, label: combo ? label + '_' + index : label, targetFileName: 'QFunction-0.txt',
+  }));
+}
+
+/** Only matching command and operand spans participate in implicit callback navigation. */
 export function findScriptCommandCallbackReferences(
   lineText: string,
   engine: EngineId
 ): ScriptCommandCallbackReference[] {
-  if (isScriptCommentLine(lineText)) return [];
-  const directive = /^\s*#([A-Za-z]+)/.exec(lineText)?.[1].toUpperCase();
-  if (directive && directive !== 'ACT' && directive !== 'ELSEACT') return [];
-
-  const invocations = findScriptCommandInvocations(
-    lineText,
-    typedName => {
-      const command = typedName.toUpperCase();
-      return SCRIPT_COMMAND_CALLBACK_RULES.find(rule => (
-        rule.command === command
-        && (!rule.engine || rule.engine === engine)
-      ));
-    }
-  );
-  const references: ScriptCommandCallbackReference[] = [];
-  for (const invocation of invocations) {
-    if (invocation.form !== 'line') continue;
-    const rule = invocation.command;
-    const idSpan = invocation.arguments[rule.argumentIndex];
-    if (!idSpan) continue;
-    if (rule.command === 'ADDBUTTON' && engine === '996PC' && invocation.arguments.length === 3) continue;
-    const direct = rule.command === 'SELECTBAGITEM' && !idSpan.text.startsWith('@') ? '@' + idSpan.text : idSpan.text;
-    const id = rule.valueKind === 'direct-label'
-      ? normalizeStaticDirectCallbackLabel(direct)
-      : normalizeStaticCallbackId(idSpan.text, rule.kind, engine);
-    if (id === undefined) continue;
-    references.push({
-      kind: rule.kind,
-      command: rule.command,
-      id,
-      label: rule.valueKind === 'direct-label' ? id : `${rule.labelPrefix}${id}`,
-      targetFileName: rule.targetFileName,
-      commandSpan: invocation.commandSpan,
-      idSpan,
-    });
+  const invocation = callbackInvocation(lineText, engine);
+  if (!invocation) return [];
+  const { command, commandSpan, arguments: args } = invocation;
+  if (command === 'ADDCLIENTCONTROL') return controlCallbacks(invocation);
+  if (command === 'ADDBUTTON' || command === 'ADDBUTTONEX') {
+    const ex = command === 'ADDBUTTONEX';
+    if (!args[ex ? 0 : 1] || engine === '996PC' && args.length === 3) return [];
+    // EX always has nine base arguments. The first field packs ID, X, Y, movement and group.
+    if (ex && (args.length < 9 || args.length > 10 || !/^[^|]+(?:\|[^|]+){4,6}$/.test(args[0].text))) return [];
+    const idSpan = ex ? firstPackedField(args[0]) : args[1];
+    const id = staticId(idSpan.text, 1, ex || engine === 'GEE' ? 200 : 100);
+    return id ? [{ kind: 'button', command, commandSpan, idSpan, id, label: 'ButtonClick' + id, targetFileName: 'QFunction-0.txt' }] : [];
   }
-  return references;
+  if (command === 'ADDDLG' || command === 'SELECTBAGITEM') {
+    const idSpan = args[command === 'ADDDLG' ? 7 : 0];
+    if (!idSpan) return [];
+    const id = normalizeStaticDirectCallbackLabel(command === 'SELECTBAGITEM' && !idSpan.text.startsWith('@') ? '@' + idSpan.text : idSpan.text);
+    return id ? [{ kind: 'addDlg', command, commandSpan, idSpan, id, label: id, targetFileName: 'QFunction-0.txt' }] : [];
+  }
+  if (command.endsWith('HOOK')) {
+    if (args[0]?.text !== '1' || args.length < 4) return [];
+    const label = HOOK_LABELS[command as keyof typeof HOOK_LABELS];
+    return [{ kind: 'hook', command, commandSpan, idSpan: args[0], id: label, label, targetFileName: 'QFunction-0.txt' }];
+  }
+  const rule = timerRule(invocation, engine);
+  const idSpan = args[0];
+  const id = rule && idSpan && staticId(idSpan.text, 0, rule.max);
+  return rule && id ? [{ kind: 'timer', command, commandSpan, idSpan, id, label: rule.prefix + id, targetFileName: rule.target }] : [];
 }
 
 export function findScriptCommandCallbackAt(
   lineText: string,
   character: number,
   engine: EngineId
-): ScriptCommandCallbackReference | undefined {
-  return findScriptCommandCallbackReferences(lineText, engine).find(reference => (
+): (ScriptCommandCallbackReference & { additionalLabels?: string[] }) | undefined {
+  const [first, ...others] = findScriptCommandCallbackReferences(lineText, engine).filter(reference => (
     isCharacterInSpan(character, reference.commandSpan)
     || isCharacterInSpan(character, reference.idSpan)
   ));
+  return others.length ? { ...first, additionalLabels: others.map(ref => ref.label) } : first;
 }
 
 export function findScriptLabelDefinitions(lines: string[]): ScriptLabelDefinition[] {
@@ -323,7 +342,7 @@ export function isSectionedScriptDataDocument(lines: string[]): boolean {
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line || isScriptCommentLine(line)) continue;
-    if (/^#(?:IF|OR|ACT|ELSEACT|SAY|ELSESAY|CALL|INCLUDE)\b/i.test(line)
+    if (/^#(?:IF|IFCOUNT|OR|ACT|ELSEACT|SAY|ELSESAY|CALL|INCLUDE)\b/i.test(line)
       || /^\[@[^\]]+\]/.test(line)
       || /\bGOTO\s+@/i.test(line)) {
       return false;
@@ -355,6 +374,7 @@ export function findScriptLabelReferences(
   allowCommandLabels = true
 ): ScriptLabelReference[] {
   if (isScriptCommentLine(lineText)) return [];
+  lineText = scriptCodeBeforeComment(lineText);
 
   const references: ScriptLabelReference[] = [];
   const uiMarker = engine === '996PC' ? /\/@|\|(?:db)?link\s*=\s*@/gi : /\/@/g;
@@ -363,6 +383,9 @@ export function findScriptLabelReferences(
     if (match[0].startsWith('|') && !/<[a-z][a-z0-9]*\|(?:<\$[^>]*>|[^<>])*$/i.test(lineText.slice(0, match.index + 1))) continue;
     const markerStart = match[0].startsWith('|') ? match.index + match[0].length - 1 : match.index;
     const reference = createReference(lineText, 'ui', markerStart, match.index + match[0].length);
+    if (reference && engine === 'GOM' && /^(?:ESP_)?NPCOPTIONS_.+/i.test(reference.name)) {
+      reference.qFunction = 'required';
+    }
     if (reference && engine === '996PC') {
       const end = reference.rawName.search(/[#|]/);
       if (end >= 0) {
@@ -388,14 +411,34 @@ export function findScriptLabelReferences(
           && rule.engines.includes(engine))
       ))) {
         if (invocation.form !== 'line') continue;
-        const argument = invocation.arguments[invocation.command.argument];
-        if (!argument) continue;
-        const label = normalizeStaticDirectCallbackLabel(argument.text);
-        if (!label) continue;
-        references.push({ kind: 'goto', command: invocation.command.name,
-          ...(invocation.command.qFunction && { qFunction: invocation.command.qFunction }),
-          name: label, rawName: label, markerStart: argument.start,
-          nameStart: argument.start + 1, end: argument.end });
+        const { name, argument } = invocation.command;
+        const args = invocation.arguments;
+        let indices = [argument];
+        if (name === 'MESSAGEBOX') {
+          if (!args[1]?.text.startsWith('@')) continue;
+          indices = [1, 2];
+        }
+        if (name === 'SHOWPROGRESSBARDLG') indices = [1, 4];
+        if (name === 'HTTPPOSTEX') {
+          // The plain-text body may contain unquoted spaces. Count from the format and response tail.
+          if (args.length < 5 || !/^(?:form|json|text)$/i.test(args[args.length - 3].text)) continue;
+          indices = [args.length - 2];
+        }
+        for (const index of indices) {
+          const span = args[index];
+          if (!span) continue;
+          const http = name === 'HTTPPOSTEX' || name === 'HTTPGETEX';
+          const qf = http && /^QF:@/i.test(span.text);
+          const input = name === 'OPENINPUTBOX';
+          if (input && !/^@@INPUTSTRING\d{1,3}$/i.test(span.text)) continue;
+          const offset = qf ? 3 : input ? 1 : 0;
+          const label = normalizeStaticDirectCallbackLabel(span.text.slice(offset));
+          if (!label) continue;
+          references.push({ kind: 'goto', command: name,
+            qFunction: qf ? 'required' : invocation.command.qFunction,
+            name: label, rawName: span.text.slice(offset + 1), markerStart: span.start,
+            nameStart: span.start + offset + 1, end: span.end });
+        }
       }
     }
   }
@@ -412,7 +455,7 @@ export function findScriptLabelReferencesInText(text: string, engine: EngineId =
     let lineEnd = lineStart;
     while (lineEnd < text.length && text[lineEnd] !== '\r' && text[lineEnd] !== '\n') lineEnd++;
     const lineText = text.slice(lineStart, lineEnd);
-    allowCommandLabels = commandLabelsAllowedInBlock(lineText, allowCommandLabels);
+    allowCommandLabels = commandLabelsAllowedInBlock(lineText, allowCommandLabels, engine);
     for (const reference of findScriptLabelReferences(lineText, engine, allowCommandLabels)) {
       references.push({
         ...reference,
@@ -439,7 +482,7 @@ export function findUndefinedScriptLabelReferences(
   const unresolved: LocatedScriptLabelReference[] = [];
   let allowCommandLabels = true;
   for (let line = 0; line < lines.length; line++) {
-    allowCommandLabels = commandLabelsAllowedInBlock(lines[line], allowCommandLabels);
+    allowCommandLabels = commandLabelsAllowedInBlock(lines[line], allowCommandLabels, options.engine);
     for (const reference of findScriptLabelReferences(lines[line], options.engine, allowCommandLabels)) {
       const key = normalizeScriptLabelKey(reference.name);
       if (reference.qFunction !== 'required' && (key === 'EXIT' || key === 'MAIN')) continue;
@@ -457,8 +500,10 @@ export function findUndefinedScriptLabelReferences(
   return unresolved;
 }
 
-function commandLabelsAllowedInBlock(lineText: string, previous: boolean): boolean {
-  const directive = /^\s*#(ACT|ELSEACT|SAY|ELSESAY|IF|OR)\b/i.exec(lineText)?.[1].toUpperCase();
+export function commandLabelsAllowedInBlock(lineText: string, previous: boolean, engine: EngineId = 'GOM'): boolean {
+  if (/^\s*\[@/.test(lineText)) return true;
+  const directive = /^\s*#(ACT|ELSEACT|SAY|ELSESAY|IF|IFCOUNT|OR|AND)\b/i.exec(lineText)?.[1].toUpperCase();
+  if (directive === 'IFCOUNT' && engine !== 'GOM') return previous;
   return directive ? directive === 'ACT' || directive === 'ELSEACT' : previous;
 }
 
@@ -483,28 +528,19 @@ export function normalizeStaticDirectCallbackLabel(value: string): string | unde
   return label;
 }
 
-function normalizeStaticCallbackId(
-  value: string,
-  kind: ScriptCommandCallbackKind,
-  engine: EngineId
-): string | undefined {
+function staticId(value: string, min: number, max: number): string | undefined {
   if (!/^\d+$/.test(value)) return undefined;
   const numeric = Number(value);
-  if (!Number.isSafeInteger(numeric)) return undefined;
-  const maximum = kind === 'timer' ? 255 : (engine === 'GEE' ? 200 : 100);
-  const minimum = kind === 'timer' ? 0 : 1;
-  if (numeric < minimum || numeric > maximum) return undefined;
-  return String(numeric);
+  return numeric >= min && numeric <= max ? String(numeric) : undefined;
 }
 
 export function describeNumberedScriptCallback(prefix: string, id: string, engine: EngineId): string {
-  for (const rule of SCRIPT_COMMAND_CALLBACK_RULES) {
-    // Millisecond timers have individual, engine-specific help entries.
-    if (rule.valueKind !== 'numeric' || rule.command === 'SETONTIMERMS') continue;
-    if (rule.labelPrefix.toUpperCase() !== prefix || (rule.engine && rule.engine !== engine)) continue;
-    if (normalizeStaticCallbackId(id, rule.kind, engine) !== id) continue;
-    return rule.kind === 'timer' ? `个人定时器 ${id} 到时触发` : `点击自定义按钮 ${id} 时触发`;
+  for (const rule of personalTimerRules(engine)) {
+    if (rule.prefix.toUpperCase() !== prefix || !staticId(id, 0, rule.max)) continue;
+    const domain = rule.target === 'QFunction-0.txt' ? 'QF ' : '';
+    return `${domain}个人${rule.prefix === 'OnTimer' ? '' : '毫秒'}定时器 ${id} 到时触发`;
   }
+  if (prefix === 'BUTTONCLICK' && staticId(id, 1, engine === '996PC' ? 100 : 200)) return `点击自定义按钮 ${id} 时触发`;
   return '';
 }
 

@@ -16,7 +16,7 @@ function sourceChoices(monster: MonsterDropSource, result: ItemDropResult): Sour
     const details = [
       rule.quantity ? '数量 ' + rule.quantity : '',
       rule.formula.length > 1 ? rule.formula.join(' × ') : '',
-      rule.baselineFraction ? '基准 ' + rule.baselineFraction : '基准未确定',
+      rule.baselineFraction ? '基准 ' + rule.baselineFraction : rule.approximateBaseline || '基准未确定',
       ...new Set([...rule.runtimeReasons, ...rule.unknownReasons]),
       ...chain,
     ];

@@ -40,7 +40,7 @@
     },
     {
       "name": "keyword.control.gomscript",
-      "match": "(?i)#(IF|ACT|SAY|ELSEACT|ELSESAY|OR)\\b"
+      "match": "(?i)#(IF|IFCOUNT|HEALTHBARS|SPAWNICON|COLLECTMONSTER|ACT|SAY|ELSEACT|ELSESAY|OR)\\b"
     },
     {
       "name": "keyword.other.gomscript",

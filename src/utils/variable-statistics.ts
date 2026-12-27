@@ -1,4 +1,5 @@
 import { EngineId } from '../types';
+import { clearVariableRange } from '../ui-dialog/preview-command-outputs';
 import { maskDialogContainerIds } from './script-container-ids';
 import { findScriptCommandInvocations, ScriptTextSpan } from './command-arguments';
 
@@ -13,6 +14,7 @@ export interface ScriptSemanticVariableReference {
   end: number;
   expression: string;
   reason?: string;
+  possible?: boolean;
 }
 export interface ScriptSemanticVariableReferences {
   references: ScriptSemanticVariableReference[];
@@ -23,7 +25,8 @@ export interface ScriptSemanticVariableReferences {
 const STATIC_SCOPED_NAME = /^[\p{L}_][\p{L}\p{N}_]*(?:·[\p{L}\p{N}_]+)*$/u;
 
 /** Interpret scope and command position using the selected engine manual. */
-export function findSemanticScriptVariables(line: string, engine: EngineId, context?: string | boolean): ScriptSemanticVariableReferences {
+export function findSemanticScriptVariables(line: string, engine: EngineId, context?: string | boolean,
+  knownSeries?: ReadonlyMap<string, ReadonlySet<number>>): ScriptSemanticVariableReferences {
   const result: ScriptSemanticVariableReferences = { references: [], excludedRanges: [] };
   if (/^\s*(?:;|\/\/)/.test(line)) return result;
   const supportedScope = (scope: string, command?: string) => (engine === 'GOM' || engine === 'GEE') &&
@@ -42,29 +45,55 @@ export function findSemanticScriptVariables(line: string, engine: EngineId, cont
   }
   const block = typeof context === 'string' ? context : undefined;
   if (context === false || block === 'SAY' || block === 'ELSESAY') return result;
-  const conditional = /^(?:IF|OR|AND)$/.test(block || '');
+  const conditional = /^(?:IF|IFCOUNT|OR|AND)$/.test(block || '');
   // Preserve source offsets when stripping conditional negation.
   const commandLine = line.replace(/^(\s*(?:#(?:IF|OR|AND)\s+)?)((?:NOT\s+)+)(?=CHECKVAR\b)/i,
     (_match, prefix: string, negations: string) => prefix + ' '.repeat(negations.length));
-  for (const invocation of findScriptCommandInvocations(commandLine, name => /^(?:VAR|CALCVAR|LOADVAR|SAVEVAR|CLEARVAR|CHECKVAR)$/i.test(name) ? name.toUpperCase() : undefined)) {
+  for (const invocation of findScriptCommandInvocations(commandLine, name => /^(?:VAR|CALCVAR|LOADVAR|SAVEVAR|CLEARVAR|CHECKVAR|OPENINPUTBOX|QUERYMAPTARGETS|SET(?:PHYSICAL|MAGIC)(?:ATTACK|STRUCK)HOOK)$/i.test(name) ? name.toUpperCase() : undefined)) {
     if (invocation.form !== 'line') continue;
     const args = invocation.arguments;
     const command = invocation.command;
     if (block && conditional !== (command === 'CHECKVAR')) continue;
     if (command === 'CHECKVAR' && engine !== 'GOM') continue;
+    if (command === 'QUERYMAPTARGETS') {
+      if (engine !== 'GOM' || conditional || args.length !== 10) continue;
+      const limit = /^\d+$/.test(args[2].text) ? Number(args[2].text) : 0;
+      for (const [column, arg] of args.slice(4, 9).entries()) {
+        const prefix = normalizeScriptVariableName(arg.text);
+        if (!/^[SN]\$[\p{L}\p{N}_]+$/u.test(prefix) || (column < 3 && !prefix.startsWith('S'))) continue;
+        result.excludedRanges.push(arg);
+        // A prefix is not a value slot. Bound expansion and reuse observed indices for open-ended queries.
+        const indices = limit > 0 && limit <= 100 ? Array.from({length: limit}, (_, i) => i) : knownSeries?.get(prefix) || [];
+        for (const i of indices) if (!limit || i < limit) result.references.push({
+          name: prefix + '_' + i, index: arg.start, end: arg.end, expression: line.slice(invocation.commandSpan.start),
+          possible: true, reason: 'QUERYMAPTARGETS 从 _0 开始写入，仅返回数量大于 ' + i + ' 时覆盖此项',
+        });
+      }
+      continue;
+    }
+    if (command.endsWith('HOOK') || command === 'OPENINPUTBOX') {
+      if (engine !== 'GOM' || conditional || /^\s*#(?:IF|IFCOUNT|OR|AND|SAY|ELSESAY)\b/i.test(line)) continue;
+      const record = (arg: ScriptTextSpan, name: string) => result.references.push({
+        name, index: arg.start, end: arg.end, expression: line.slice(invocation.commandSpan.start),
+        reason: command + ' 回调使用 ' + name,
+      });
+      if (command === 'OPENINPUTBOX') {
+        const input = /^@@INPUTSTRING(\d{1,3})$/i.exec(args[0]?.text || '');
+        if (input) record(args[0], 'S' + Number(input[1]));
+      } else if (args[0]?.text === '1') {
+        for (const arg of args.slice(1, 4)) if (/^\d{1,2}$/.test(arg.text)) record(arg, 'N' + Number(arg.text));
+      }
+      continue;
+    }
     if (command === 'CLEARVAR') {
-      // Both own manuals explicitly show S0 5 => S0-S4. Do not extrapolate to U/T/etc.
-      if (engine !== 'GOM' && engine !== 'GEE') continue;
-      if (!/^S\d+$/i.test(args[0]?.text || '') || !/^\d+$/.test(args[1]?.text || '')) continue;
-      const start = Number(args[0].text.slice(1));
-      const count = Number(args[1].text);
-      // The documented S family is 0..999; malformed or out-of-range commands retain lexical scanning.
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || start < 0 || count < 1 || start + count > 1000) continue;
+      const range = clearVariableRange(args.map(arg => arg.text), engine);
+      if (!range || range.dynamic) continue;
+      const { first: start, end, family } = range;
       result.excludedRanges.push(args[0]);
-      const expression = line.slice(invocation.commandSpan.start, args[1].end);
-      for (let index = start; index < start + count; index++) result.references.push({
-        name: `S${index}`, index: args[0].start, end: args[0].end, expression,
-        reason: `CLEARVAR静态区间覆盖S${start}-S${start + count - 1}，每个槽位在该源码位置计一处引用`,
+      const expression = line.slice(invocation.commandSpan.start, (args[2] || args[1]).end);
+      for (let index = start; index < end; index++) result.references.push({
+        name: family + index, index: args[0].start, end: args[0].end, expression,
+        reason: 'CLEARVAR静态区间覆盖' + family + start + '-' + family + (end - 1) + '，每个槽位在该源码位置计一处引用',
       });
       continue;
     }
@@ -86,7 +115,7 @@ export function findSemanticScriptVariableExclusionRanges(text: string, engine: 
   let activeBlock: string | undefined;
   for (const line of text.split(/\r\n|\n|\r/)) {
     if (/^\s*\[@[^\]]+\]/.test(line)) activeBlock = undefined;
-    const directive = /^\s*#(IF|ACT|SAY|ELSEACT|ELSESAY|OR|AND)\b/i.exec(line);
+    const directive = /^\s*#(IF|IFCOUNT|ACT|SAY|ELSEACT|ELSESAY|OR|AND)\b/i.exec(line);
     if (directive) activeBlock = directive[1].toUpperCase();
     const semantic = findSemanticScriptVariables(line, engine, activeBlock);
     for (const span of semantic.excludedRanges) ranges.push({ ...span, start: offset + span.start, end: offset + span.end });

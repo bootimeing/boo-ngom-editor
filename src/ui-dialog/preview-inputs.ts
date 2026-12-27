@@ -427,11 +427,18 @@ export function discoverPreviewInputs(text: string, values: DialogPreviewValues 
     const trimmed = line.trim();
     if (!trimmed || /^(?:;|\/\/)/.test(trimmed)) continue;
     if (/^\[@/.test(trimmed)) { mode = ''; continue; }
+    const threshold = engine === 'GOM' && /^#IFCOUNT\s*\((.*)\)\s*$/i.exec(trimmed);
+    if (threshold) {
+      mode = 'IF';
+      discoverExpression(threshold[1].trim());
+      for (const template of templatesIn(trimmed)) discoverExpression(template.expression, true);
+      continue;
+    }
     if (/^#/.test(trimmed)) { mode = /^#(IF|OR|ACT|ELSEACT|SAY|ELSESAY)(?:\s*\([^)]*\))?\s*$/i.exec(trimmed)?.[1].toUpperCase() || ''; continue; }
     for (const template of templatesIn(trimmed)) discoverExpression(template.expression, true);
     if (!['IF', 'OR', 'ACT', 'ELSEACT'].includes(mode)) continue;
     const parts = splitPreviewArguments(trimmed.replace(/^(?:NOT\s+)+/i, ''));
-    const command = (parts.shift() || '').toUpperCase();
+    const command = (parts.shift() || '').toUpperCase().replace(/^(M|L|FL|BB|H|HERO)\.(?=GETMONAFFIX(?:INFO)?$|GETSLAVEINFO$)/, '');
     if (mode === 'IF' || mode === 'OR') {
       if (isGeeEquipmentCommand(command, engine)) {
         for (const operand of parts.slice(1,3)) if (equipmentCountOperand(operand)) discoverExpression(operand);

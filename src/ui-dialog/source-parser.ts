@@ -254,7 +254,7 @@ function parseNpcDialogDocumentInternal(
     previewPath: options.previewPath,
   });
   if (options.previewValues !== undefined) {
-    for (const group of conditionGroups) group.satisfied = variableResolution.conditionStates?.[group.id] === true;
+    for (const group of conditionGroups) group.satisfied = group.requiredCount === 0 || variableResolution.conditionStates?.[group.id] === true;
   }
   warnings.push(...variableResolution.warnings);
   const actUiCollection = collectActUiPreviews(
@@ -381,6 +381,7 @@ function parseNpcDialogDocumentInternal(
     height: DEFAULT_PREVIEW_HEIGHT,
   });
   let pages = composeDialogPages(scenes, conditionGroups);
+  if (options.engine === 'GOM') pages.forEach(prepareGomComponentActions);
   if (options.previewValues !== undefined) {
     const visited = new Set([root.label, ...(variableResolution.previewPath || []).map(call => call.targetLabel)].map(label => label.toLowerCase()));
     for (const page of pages.filter(item => !item.executionPreview)) {
@@ -638,6 +639,50 @@ export function composeDialogPages(
   });
 }
 
+function prepareGomComponentActions(page: DialogPagePreview): void {
+  const previous = new Map<string, DialogElement>();
+  for (const marker of page.elements) {
+    if (marker.containerElementId && !previous.has(marker.containerElementId)) previous.set(marker.containerElementId, marker);
+    if (marker.statementId !== 'gom-oninit' && marker.statementId !== 'gom-onclick') continue;
+    const named = /^<ONCLICK:(#[^:>]+):([^<>]+)>$/i.exec(marker.raw);
+    const body = named?.[2] ?? /^<ONINIT:([^<>]+)>$/i.exec(marker.raw)?.[1];
+    const trigger = named && previous.get(normalizeContainerId(named[1]) || '');
+    if (!body || (named && !trigger)) {
+      pushUniqueWarning(page.warnings, '本地组件事件为动态内容或未找到已创建的按钮，保持原文。');
+      continue;
+    }
+    if (trigger) marker.componentTriggerId = trigger.id;
+    marker.componentActions = [];
+    for (const action of body.split(',')) {
+      const match = /^(#[\w$.\u3400-\u9fff-]+)\.(?:(SHOW|HIDE)(?:\.(CHILDREN))?|(IMAGEUP|IMAGEHOT|IMAGEDOWN)\.(\d+))$/i.exec(action.trim());
+      const target = match && previous.get(normalizeContainerId(match[1]) || '');
+      if (!target || !match) {
+        pushUniqueWarning(page.warnings, '无法确定组件动作或目标尚未创建，已跳过 ' + action);
+        continue;
+      }
+      if (match[2]) {
+        const operation = match[2].toUpperCase() === 'SHOW' ? 'SHOW' : 'HIDE';
+        if (match[3]) {
+          for (const child of page.elements) {
+            if (child === marker) break;
+            if (child.parentElementId === target.id) marker.componentActions.push({ targetId: child.id, operation });
+          }
+        } else marker.componentActions.push({ targetId: target.id, operation });
+        continue;
+      }
+      const imageIndex = Number(match[5]);
+      if (!target.assetRef || !Number.isSafeInteger(imageIndex)) {
+        pushUniqueWarning(page.warnings, '组件图片缺少可确定的素材库或图片序号，已跳过 ' + action);
+        continue;
+      }
+      const operation = match[4].toUpperCase() as 'IMAGEUP' | 'IMAGEHOT' | 'IMAGEDOWN';
+      const layers = marker.assetLayers ??= [];
+      marker.componentActions.push({ targetId: target.id, operation, layerIndex: layers.length });
+      layers.push({ role: 'background', assetRef: { ...target.assetRef, imageIndex } });
+    }
+  }
+}
+
 function uniqueById<T extends { id: string }>(values: readonly T[]): T[] {
   const result = new Map<string, T>();
   for (const value of values) {
@@ -864,7 +909,7 @@ function conditionGroupsLeadingToVisibleUi(
     const targets: string[] = [];
     let actionContext = false;
     for (const line of section.lines.slice(1)) {
-      const directive = directiveName(line.text);
+      const directive = directiveName(line.text, engine);
       if (directive) {
         actionContext = directive === 'ACT' || directive === 'ELSEACT';
         continue;
@@ -898,7 +943,7 @@ function conditionGroupsLeadingToVisibleUi(
     let currentConditionId: string | undefined;
     let actionContext = false;
     for (const line of section.lines.slice(1)) {
-      const directive = directiveName(line.text);
+      const directive = directiveName(line.text, engine);
       if (directive === 'IF') {
         const rawId = makeConditionGroupId(section.label, ++conditionNumber);
         currentConditionId = aliases.get(rawId) || rawId;
@@ -931,7 +976,7 @@ function linkedFunctionReferences(
   let sayContext = false;
   let sawDirective = false;
   for (const line of source.split(/\r\n|\n|\r/)) {
-    const directive = directiveName(line);
+    const directive = directiveName(line, engine);
     if (directive) {
       sawDirective = true;
       actionContext = directive === 'ACT' || directive === 'ELSEACT';
@@ -976,8 +1021,13 @@ const ADDDLG_CREATE_POSITION_LABELS = [
   '屏幕上', '装备对话框上', '装备', '时装', '状态', '属性', '称号', '技能', '出战',
   '包裹', '聊天框左侧界面', '聊天框右侧界面', '商铺界面', '查看对方装备对话框上',
   '查看对方装备', '查看对方时装', '查看对方称号', '大地图', '生肖盒', '对方生肖盒',
-  '首饰盒', '对方首饰盒',
+  '首饰盒', '对方首饰盒', '聊天框中部', 'NPC普通对话框', 'NPC大对话框', 'NPC九宫格对话框',
+  '普通仓库', '大仓库', '英雄装备对话框', '英雄包裹', '英雄装备', '英雄时装', '英雄状态',
+  '英雄属性', '英雄技能', '英雄生肖盒', '英雄首饰盒', '任务', '行会', '组队', '交易', '好友',
+  '邮件', '小地图', '交易行', '玩家商铺', '我的商铺', '角色交易', '宠物界面', '宠物背包',
 ];
+ADDDLG_CREATE_POSITION_LABELS[99] = '人物名称位置';
+ADDDLG_CREATE_POSITION_LABELS[100] = '对方人物名称位置';
 
 function createPairCoordinateBinding(
   source: string,
@@ -1115,7 +1165,7 @@ function parseGomAddDlgWindows(
     const [windowX, windowY] = pair(4, 'windowOrigin');
     const [textOffsetX, textOffsetY] = pair(5, 'textOffset');
     const createPosition = numeric(6, 'createPosition');
-    if (createPosition !== undefined && (createPosition < 0 || createPosition > 21)) {
+    if (createPosition !== undefined && !ADDDLG_CREATE_POSITION_LABELS[createPosition]) {
       invalidFields.push('createPosition');
     }
     const qfRaw = args[7];
@@ -1924,7 +1974,7 @@ function collectAddButtonActionInvocations(
     let conditionNumber = 0;
     let activeConditionGroupId: string | undefined;
     for (const line of section.lines.slice(1)) {
-      const directive = /^\s*#(IF|OR|ACT|ELSEACT|SAY|ELSESAY)\b/i.exec(line.text)?.[1]
+      const directive = directiveName(line.text, engine) || /^\s*#(IF|OR|ACT|ELSEACT|SAY|ELSESAY)\b/i.exec(line.text)?.[1]
         ?.toUpperCase();
       if (directive === 'IF') {
         const rawId = makeConditionGroupId(section.label, ++conditionNumber);
@@ -1977,6 +2027,12 @@ const ACT_UI_COMMANDS = new Map<string, DialogActUiCommand>([
   ['OPENCLIENTDLG', 'open-client-dialog'],
 ]);
 
+const GOM_ACT_UI_COMMANDS = new Map<string, DialogActUiCommand>([
+  ['ADDCLIENTCONTROL', 'add-client-control'],
+  ['SETNPCOPTIONS', 'set-npc-options'],
+  ['UPDATENPCCOMPONENTS', 'update-npc-components'],
+]);
+
 interface ActUiPreviewCollection {
   entries: Array<{
     preview: DialogActUiPreview;
@@ -2003,7 +2059,7 @@ function collectActUiPreviews(
     let conditionNumber = 0;
     let activeConditionGroupId: string | undefined;
     for (const line of section.lines.slice(1)) {
-      const directive = /^\s*#(IF|OR|AND|ACT|ELSEACT|SAY|ELSESAY)\b/i.exec(line.text)?.[1]
+      const directive = directiveName(line.text, engine) || /^\s*#(IF|OR|AND|ACT|ELSEACT|SAY|ELSESAY)\b/i.exec(line.text)?.[1]
         ?.toUpperCase();
       if (directive === 'IF') {
         const rawId = makeConditionGroupId(section.label, ++conditionNumber);
@@ -2016,6 +2072,7 @@ function collectActUiPreviews(
       if (!actionContext) continue;
       const invocation = findScriptCommandInvocations(line.text, typedName => (
         ACT_UI_COMMANDS.get(typedName.toUpperCase())
+        ?? (engine === 'GOM' ? GOM_ACT_UI_COMMANDS.get(typedName.toUpperCase()) : undefined)
       )).find(candidate => candidate.form === 'line');
       if (!invocation) continue;
       invocations.push({
@@ -2098,6 +2155,12 @@ function parseActUiPreview(
   let evidenceStatus: DialogActUiPreview['evidenceStatus'];
   let warning = 'Partial simulation：仅本地展示，不执行服务器标签、客户端窗口、宿主动作或导航';
   switch (invocation.command) {
+    case 'add-client-control':
+    case 'set-npc-options':
+    case 'update-npc-components':
+      fields = args.map((arg, index) => actUiTextField('参数' + String(index + 1), arg));
+      warning = '此卡片仅展示脚本参数。实际窗口、组件状态和 QF 触发取决于游戏客户端。';
+      break;
     case 'messagebox': {
       const parts = actUiMessageBoxParts(invocation);
       fields = [actUiTextField('message', parts.message)];
@@ -2505,7 +2568,7 @@ function parseAddButtonDeleteAction(
   const rawScope = invocation.arguments[1]?.text;
   const dynamic = Boolean(rawId && /<\$/i.test(rawId));
   const parsedId = dynamic ? undefined : parseInteger(rawId);
-  const maximum = engine === 'GEE' ? 200 : 100;
+  const maximum = engine === 'GEE' || engine === 'GOM' ? 200 : 100;
   const idValid = parsedId !== undefined && parsedId >= 1 && parsedId <= maximum;
   const scopeDynamic = Boolean(rawScope && /<\$/i.test(rawScope));
   const parsedScope = scopeDynamic || rawScope === undefined ? undefined : parseInteger(rawScope);
@@ -2635,19 +2698,35 @@ function parseGomAddButtonEx(
   const invalidFields: string[] = [];
   const raw = (index: number): string | undefined => invocation.arguments[index]?.text;
   const base = splitAddButtonPacked(raw(0));
-  const triggerId = parseAddButtonInteger(base[0], 'trigger-id', dynamicFields, invalidFields, 1, 100);
+  const triggerId = parseAddButtonInteger(base[0], 'trigger-id', dynamicFields, invalidFields, 1, 200);
   const x = parseAddButtonInteger(base[1], 'x', dynamicFields, invalidFields);
   const y = parseAddButtonInteger(base[2], 'y', dynamicFields, invalidFields);
   const movableValue = parseAddButtonInteger(base[3], 'movable', dynamicFields, invalidFields, 0, 1);
   const movable = movableValue === undefined ? undefined : movableValue === 1;
   const groupValue = parseAddButtonInteger(base[4], 'group', dynamicFields, invalidFields, 0, 10);
   const groupId = groupValue === 0 ? undefined : groupValue;
+  const alignment = base[5] ? parseAddButtonInteger(base[5], 'alignment', dynamicFields, invalidFields, 0, 8) : undefined;
+  const topmost = base[6] ? parseAddButtonInteger(base[6], 'topmost', dynamicFields, invalidFields, 0, 1) : undefined;
+  let titleStyle: DialogAddButtonPreview['titleStyle'];
+  if (raw(9) && raw(9) !== '*') {
+    const style = splitAddButtonPacked(raw(9));
+    const color = parseAddButtonInteger(style[0], 'title-color', dynamicFields, invalidFields, 0, 255);
+    const background = parseAddButtonInteger(style[1], 'title-background', dynamicFields, invalidFields, 0, 255);
+    const x = parseAddButtonInteger(style[2], 'title-x', dynamicFields, invalidFields);
+    const y = parseAddButtonInteger(style[3], 'title-y', dynamicFields, invalidFields);
+    const font = parseAddButtonText(style[4], 'title-font', dynamicFields, invalidFields, true);
+    const size = parseAddButtonInteger(style[5], 'title-size', dynamicFields, invalidFields, 1);
+    const bits = parseAddButtonInteger(style[6], 'title-style', dynamicFields, invalidFields, 0, 15);
+    if (color !== undefined && background !== undefined && x !== undefined && y !== undefined && font && size && bits !== undefined) {
+      titleStyle = { color: legendColor(color), background: legendColor(background), x, y, font, size, style: bits };
+    }
+  }
   const archive = parseAddButtonArchive(raw(1), 'archive', dynamicFields, invalidFields, true);
   const images = splitAddButtonPacked(raw(2));
   const normal = parseAddButtonInteger(images[0], 'normal-image', dynamicFields, invalidFields, 0);
   const hover = parseAddButtonInteger(images[1], 'hover-image', dynamicFields, invalidFields, 0);
   const pressed = parseAddButtonInteger(images[2], 'pressed-image', dynamicFields, invalidFields, 0);
-  const effectArchive = parseAddButtonArchive(
+  const effectArchive = raw(3) === '*' && [4, 5, 6].every(i => raw(i) === '*') ? undefined : parseAddButtonArchive(
     raw(3), 'effect-archive', dynamicFields, invalidFields, true
   );
   const effects = (['normal', 'hover', 'pressed'] as const).flatMap((state, index) => {
@@ -2662,6 +2741,7 @@ function parseGomAddButtonEx(
   const createPosition = parseAddButtonInteger(
     raw(8), 'create-position', dynamicFields, invalidFields, 0, ADDDLG_CREATE_POSITION_LABELS.length - 1
   );
+  if (createPosition !== undefined && !ADDDLG_CREATE_POSITION_LABELS[createPosition]) invalidFields.push('create-position');
   const createPositionLabel = createPosition === undefined
     ? undefined
     : ADDDLG_CREATE_POSITION_LABELS[createPosition] || `位置 ${createPosition}`;
@@ -2679,6 +2759,9 @@ function parseGomAddButtonEx(
   return buildAddButtonElement(source, invocation, ordinal, {
     engine: 'GOM',
     status,
+    alignment,
+    topmost: topmost === undefined ? undefined : topmost === 1,
+    titleStyle,
     triggerId,
     movable,
     groupId,
@@ -2725,10 +2808,12 @@ function parseAddButtonEffect(
   const drawMode = parseAddButtonInteger(fields[3], `${prefix}-draw-mode`, dynamicFields, invalidFields);
   const offsetX = parseAddButtonInteger(fields[4], `${prefix}-offset-x`, dynamicFields, invalidFields);
   const offsetY = parseAddButtonInteger(fields[5], `${prefix}-offset-y`, dynamicFields, invalidFields);
+  const hide = state === 'normal' && fields[6] ? parseAddButtonInteger(fields[6], 'normal-effect-hide', dynamicFields, invalidFields, 0, 1) : undefined;
   const localDynamic = dynamicFields.filter(field => field.startsWith(prefix));
   const localInvalid = invalidFields.filter(field => field.startsWith(prefix));
   return {
     state,
+    ...(hide === undefined ? {} : { hideNormalWhenActive: hide === 1 }),
     ...(archive && imageIndex !== undefined
       ? { assetRef: addButtonAssetReference(archive, imageIndex) }
       : {}),
@@ -2797,6 +2882,9 @@ function buildAddButtonElement(
     engine: EngineId;
     status: DialogAddButtonPreview['status'];
     triggerId?: number;
+    alignment?: number;
+    topmost?: boolean;
+    titleStyle?: DialogAddButtonPreview['titleStyle'];
     movable?: boolean;
     groupId?: number;
     createPosition?: number;
@@ -2880,6 +2968,9 @@ function buildAddButtonElement(
       engine: preview.engine,
       status: preview.status,
       ...(preview.triggerId === undefined ? {} : { triggerId: preview.triggerId }),
+      ...(preview.alignment === undefined ? {} : { alignment: preview.alignment }),
+      ...(preview.topmost === undefined ? {} : { topmost: preview.topmost }),
+      ...(preview.titleStyle ? { titleStyle: preview.titleStyle } : {}),
       ...(preview.movable === undefined ? {} : { movable: preview.movable }),
       ...(preview.groupId === undefined ? {} : { groupId: preview.groupId }),
       ...(preview.createPosition === undefined ? {} : {
@@ -3207,7 +3298,7 @@ function collectConditionGroups(
 
   for (let index = 1; index < section.lines.length; index++) {
     const line = section.lines[index];
-    const directive = directiveName(line.text);
+    const directive = directiveName(line.text, engine);
     if (directive === 'IF') {
       finish();
       const id = makeConditionGroupId(section.label, ++groupNumber);
@@ -3217,8 +3308,7 @@ function collectConditionGroups(
         title: `${section.label} · 条件 ${groupNumber}`,
         conditions: [],
         operators: [],
-        ...((engine === 'GOM' || engine === 'GEE') && /#IF\s*\(\s*\d+\s*\)/i.test(line.text)
-          ? {requiredCount:Number(/\(\s*(\d+)\s*\)/.exec(line.text)![1])} : {}),
+        ...previewThreshold(line.text, engine),
         satisfied: states?.[id] === true,
       };
       operator = 'AND';
@@ -3282,6 +3372,7 @@ function coalesceEquivalentConditionGroups(
       const previousId = members.find(id => hasOwnState(states, id));
       if (previousId) satisfied = states![previousId] === true;
     }
+    if (canonical.requiredCount === 0) satisfied = true;
     canonical.satisfied = satisfied;
     for (const id of members) expandedStates[id] = satisfied;
     expandedStates[canonical.id] = satisfied;
@@ -3296,6 +3387,7 @@ function conditionGroupSignature(group: DialogConditionGroup): string {
     group.conditions.map(normalizeConditionIdentity),
     group.operators,
     group.requiredCount,
+    group.countExpression,
   ]);
 }
 
@@ -3483,6 +3575,7 @@ function parseSectionScenes(
   let conditions: string[] = [];
   let conditionOperators: DialogConditionOperator[] = [];
   let requiredCount: number | undefined;
+  let countExpression: string | undefined;
   let conditionGroupNumber = 0;
   let conditionGroupId: string | undefined;
   let conditionOperator: DialogConditionOperator = 'AND';
@@ -3496,7 +3589,7 @@ function parseSectionScenes(
     conditions: typeof conditions; conditionOperators: typeof conditionOperators;
     conditionGroupId: string | undefined; conditionOperator: DialogConditionOperator;
     collectingConditions: boolean;
-    requiredCount?: number;
+    requiredCount?: number; countExpression?: string;
   }[] = [];
 
   for (let index = 1; index < section.lines.length; index++) {
@@ -3504,19 +3597,18 @@ function parseSectionScenes(
     const trimmed = line.text.trim();
     // A condition inside a GOM loop does not own SAY blocks after ENDWHILE.
     if (engine === 'GOM' && /^WHILE\s/i.test(trimmed)) {
-      loopConditions.push({ conditions, conditionOperators, conditionGroupId, conditionOperator, collectingConditions, requiredCount });
+      loopConditions.push({ conditions, conditionOperators, conditionGroupId, conditionOperator, collectingConditions, requiredCount, countExpression });
       continue;
     }
     if (engine === 'GOM' && /^ENDWHILE(?:\s*(?:;.*)?)?$/i.test(trimmed) && loopConditions.length) {
-      ({ conditions, conditionOperators, conditionGroupId, conditionOperator, collectingConditions, requiredCount } = loopConditions.pop()!);
+      ({ conditions, conditionOperators, conditionGroupId, conditionOperator, collectingConditions, requiredCount, countExpression } = loopConditions.pop()!);
       continue;
     }
-    const directive = directiveName(trimmed);
+    const directive = directiveName(trimmed, engine);
     if (directive === 'IF') {
       conditions = [];
       conditionOperators = [];
-      const threshold = /^#IF\s*\(\s*(\d+)\s*\)$/i.exec(trimmed);
-      requiredCount = (engine === 'GOM' || engine === 'GEE') && threshold ? Number(threshold[1]) : undefined;
+      ({ requiredCount, countExpression } = previewThreshold(trimmed, engine));
       const rawConditionGroupId = makeConditionGroupId(section.label, ++conditionGroupNumber);
       conditionGroupId = conditionAliases.get(rawConditionGroupId) || rawConditionGroupId;
       conditionOperator = 'AND';
@@ -3534,7 +3626,7 @@ function parseSectionScenes(
     }
     if (directive === 'SAY' || directive === 'ELSESAY') {
       const marker = `#${directive}` as '#SAY' | '#ELSESAY';
-      const blockEndIndex = findSayBlockEnd(section.lines, index + 1);
+      const blockEndIndex = findSayBlockEnd(section.lines, index + 1, engine);
       if (variableResolution?.inactiveLoopSayLines?.has(line.lineNumber)) {
         index = blockEndIndex - 1;
         continue;
@@ -3568,7 +3660,9 @@ function parseSectionScenes(
       const sceneVariables = new Map(defaultVariables);
       parsed.resolvedVariables.forEach(variable => mergeResolvedVariableSnapshot(sceneVariables, variable));
       const effectiveRequiredCount = effectivePreviewConditionThreshold(engine, requiredCount, conditions.length, conditionOperator === 'OR');
-      const conditionSummary = summarizeCondition(marker, conditions, conditionOperators, effectiveRequiredCount);
+      const conditionSummary = countExpression
+        ? (marker === '#ELSESAY' ? '否则 · ' : '') + '#IFCOUNT(' + countExpression + ')'
+        : summarizeCondition(marker, conditions, conditionOperators, effectiveRequiredCount);
       result.push({
         id: `${normalizeLabel(section.label)}:${line.start}`,
         title: `${section.label} · ${conditionSummary || `场景 ${sceneNumber + 1}`}`,
@@ -3577,6 +3671,7 @@ function parseSectionScenes(
         conditions: [...conditions],
         conditionOperators: [...conditionOperators],
         ...(effectiveRequiredCount !== undefined ? {requiredCount: effectiveRequiredCount} : {}),
+        ...(countExpression ? { countExpression } : {}),
         conditionGroupId: conditions.length > 0 ? conditionGroupId : undefined,
         previewPath: {},
         conditionSummary,
@@ -3661,7 +3756,7 @@ function staticDisplayLines(
   const result: ScriptLine[] = [];
   let display = true;
   for (const line of lines) {
-    const directive = directiveName(line.text);
+    const directive = directiveName(line.text, engine);
     if (directive === 'SAY' || directive === 'ELSESAY') {
       display = true;
       continue;
@@ -3715,9 +3810,9 @@ function isBareBusinessCommand(source: string, engine: EngineId): boolean {
   return names.has(head.toUpperCase()) || names.has(head.split('.').at(-1)!.toUpperCase());
 }
 
-function findSayBlockEnd(lines: ScriptLine[], start: number): number {
+function findSayBlockEnd(lines: ScriptLine[], start: number, engine: EngineId): number {
   for (let index = start; index < lines.length; index++) {
-    if (/^\s*(?:#(?:IF|OR|ACT|ELSEACT|SAY|ELSESAY)\b|\[@)/i.test(lines[index].text)) {
+    if (directiveName(lines[index].text, engine) || /^\s*(?:#(?:IF|OR|ACT|ELSEACT|SAY|ELSESAY)\b|\[@)/i.test(lines[index].text)) {
       return index;
     }
   }
@@ -3743,7 +3838,7 @@ function findBackgroundBefore(
 
   for (let index = 1; index < Math.min(beforeIndex, lines.length); index++) {
     const line = lines[index];
-    const directive = directiveName(line.text.trim());
+    const directive = directiveName(line.text.trim(), engine);
     if (directive) {
       sawDirective = true;
       actionMode = directive === 'ACT' || directive === 'ELSEACT';
@@ -4067,6 +4162,14 @@ function parseVisualElements(
       )
       : variableResolution?.lines.get(line.lineNumber);
     const displayText = resolution?.text ?? line.text;
+    if (schemasByToken.get('<FULL')?.some(schema => schema.engine === 'GOM')) {
+      const attachment = /^\$ATTACHWINDOW:([^:$]+):([+-]?\d+):([+-]?\d+)\$\s*$/i.exec(displayText);
+      if (attachment) {
+        const parent = ADDDLG_CREATE_POSITION_LABELS[Number(attachment[1])] || attachment[1];
+        warnings.push('附着窗口 ' + parent + '，相对偏移 (' + attachment[2] + ', ' + attachment[3] + ')。父界面及 QF 回调需在客户端确认。');
+        continue;
+      }
+    }
     const generated = displayText !== line.text;
     const parsed = generated
       ? parseResolvedMarkupLine(
@@ -6120,7 +6223,7 @@ function layoutFlowLine(
   let cursor = line.start;
   for (const element of ordered) {
     appendFlowTextFragments(result, source, line, cursor, element.sourceRange.start, flow);
-    if (element.coordinateMode === 'flow') {
+    if (element.coordinateMode === 'flow' && !['gom-full', 'gom-oninit', 'gom-onclick'].includes(element.statementId)) {
       element.localLayoutX = flow.x;
       element.localLayoutY = flow.y;
       element.layoutX = flow.x;
@@ -6256,6 +6359,14 @@ function parseStatement(
 ): DialogElement {
   const originalValues = parseStatementValues(source, start, end, token, schema.syntax);
   const binding = statementContainerBinding(originalValues, schema);
+  // GOM 同时允许 <Layout:X:Y:...> 和 <Layout:~#编号:X:Y:...>。为缺省槽位补空跨度，
+  // 保留 X/Y 的原文位置，不能把 Y 当作 X 或把宽度写回坐标。
+  const first = originalValues.positional[0];
+  if (schema.engine === 'GOM' && first?.raw && !binding.raw
+    && (schema.parameterMeanings.get(1)?.includes('父子容器') || schema.id === 'container-newline')
+    && /^(?:[+-]?\d+|AT|<\$.*>)$/i.test(first.raw.trim())) {
+    originalValues.positional.unshift({ raw: '', start: first.start, end: first.start });
+  }
   const values = binding.shifted
     ? {
       positional: originalValues.positional.slice(1),
@@ -6547,7 +6658,10 @@ function statementContainerBinding(
   }
 
   const first = positionalValue(values, 1);
-  const literalPair = parseContainerPair(first?.raw);
+  const shorthand = schema.engine === 'GOM' && /^<&?TEXT$/i.test(schema.token) && first
+    && /^#[\w.$\u3400-\u9fff-]+$/u.test(first.raw.trim())
+    && (values.positional.length > 3 || numericValue(positionalValue(values, 2)) === undefined);
+  const literalPair = shorthand ? { parentId: normalizeContainerId(first.raw) } : parseContainerPair(first?.raw, schema.engine);
   // Recognize the optional slot structurally even when its ID is dynamic,
   // otherwise TEXT's content and X/Y slots shift by one. Do not assign an ID
   // from this sentinel; the proved-value projection is a separate gate.
@@ -6566,13 +6680,15 @@ function statementContainerBinding(
   };
 }
 
-function parseContainerPair(value: string | undefined): {
+function parseContainerPair(value: string | undefined, engine: EngineId = 'GOM'): {
   parentId?: string;
   elementId?: string;
 } | undefined {
   if (!value) return undefined;
   const cleaned = value.trim().replace(/\s*(?:\/@.*|[|{].*)$/, '');
-  const match = /^\s*(#[A-Za-z0-9_$.-]+)?\s*~\s*(#?[A-Za-z0-9_$.-]+)?\s*$/i.exec(cleaned);
+  const match = (engine === 'GOM'
+    ? /^\s*(#[A-Za-z0-9_$.\u3400-\u9fff-]+)?\s*~\s*(#?[A-Za-z0-9_$.\u3400-\u9fff-]+)?\s*$/
+    : /^\s*(#[A-Za-z0-9_$.-]+)?\s*~\s*(#?[A-Za-z0-9_$.-]+)?\s*$/).exec(cleaned);
   if (!match || (!match[1] && !match[2])) return undefined;
   return {
     parentId: normalizeContainerId(match[1]),
@@ -7032,7 +7148,16 @@ function statementAssetReference(
   }
   if (/^image-countdown(?:-relative-compat)?$/.test(schema.id)) {
     const imageIndex = numericValue(positionalValue(values, schema.imageParameter));
-    return imageIndex === undefined ? undefined : { archiveName: 'NewopUI', imageIndex };
+    if (imageIndex === undefined) return undefined;
+    if (schema.engine === 'GOM') {
+      const archive = positionalValue(values, 8);
+      const value = stripValueSuffix(archive?.raw || '').trim();
+      if (value && value !== '-1') {
+        if (/^\d+$/.test(value) && Number.isSafeInteger(Number(value))) return { willIndex: Number(value), imageIndex };
+        return /^[^\s/:\\<>|?*"]+\.(?:pak|wzl|wil)$/i.test(value) ? { archiveName: value, imageIndex } : undefined;
+      }
+    }
+    return { archiveName: 'NewopUI', imageIndex };
   }
   if (/^image-number(?:-relative-compat)?$/.test(schema.id)) {
     const startOrType = numericValue(positionalValue(values, 1));
@@ -7159,7 +7284,8 @@ function statementControlPreview(
   const costItemPreview = statementCostItemPreview(values, schema);
   const progressPreview = statementProgressPreview(values, schema);
   const sliderPreview = statementSliderPreview(values, schema);
-  const runtimeActionPreview = itemPreview?.allowItemDrag ? undefined : statementRuntimeActionPreview(values, schema);
+  const dragUnknown = itemPreview?.dynamicFields?.includes('disable-drag') || itemPreview?.invalidFields?.includes('disable-drag');
+  const runtimeActionPreview = itemPreview?.allowItemDrag || dragUnknown ? undefined : statementRuntimeActionPreview(values, schema);
   const inputPreview = statementInputPreview(values, schema);
   const togglePreview = statementTogglePreview(values, schema);
   const countdownPreview = statementCountdownPreview(values, schema);
@@ -8096,11 +8222,14 @@ function statementMonsterControl(
 
   const appr = numericValue(positionalValue(values, 1));
   const race = numericValue(positionalValue(values, 2));
-  const action = numericValue(positionalValue(values, 3));
+  const sourceAction = cleanStaticValue(positionalValue(values, 3))?.toUpperCase();
+  const actionName = sourceAction && ['STAND', 'WALK', 'STANDFIRST', 'WALKFIRST'].includes(sourceAction) ? sourceAction : undefined;
+  const action = actionName ? (actionName.startsWith('STAND') ? 0 : 1) : numericValue(positionalValue(values, 3));
   const direction = numericValue(positionalValue(values, 4));
   const fields = {
     ...(appr !== undefined ? { appr } : {}),
     ...(race !== undefined ? { race } : {}),
+    ...(actionName ? { actionName } : {}),
     ...(action !== undefined ? { action } : {}),
     ...(direction !== undefined ? { direction } : {}),
   };
@@ -8119,7 +8248,7 @@ function statementMonsterControl(
   }
 
   if (appr === undefined || race === undefined) {
-    const message = 'APPR 或 RACE 是动态值，无法静态确定怪物素材';
+    const message = 'APPR 或 RACEIMG 是动态值，无法静态确定怪物素材';
     return {
       preview: { variant: 'gom', status: 'dynamic', ...fields, message },
       warning: message,
@@ -8139,6 +8268,8 @@ function statementMonsterControl(
     representative.imageIndex
   ).padStart(6, '0')} 静态代表帧`;
   const rangeWarnings = [
+    actionName?.endsWith('FIRST') ? actionName + ' 指定方向首帧，当前仅显示静态代表帧' : undefined,
+    sourceAction && action === undefined ? '无法确定动作 ' + sourceAction : undefined,
     action !== undefined && (!Number.isInteger(action) || action < 0 || action > 6)
       ? `动作 ${action} 超出文档范围 0-6`
       : undefined,
@@ -8290,7 +8421,7 @@ function imageNumberSubmitActionPreview(
   if (!submitSpan) return legacy;
 
   const submitSource = stripValueSuffix(submitSpan.raw).trim();
-  if (engine === 'GEE' && submitSource === '*') {
+  if ((engine === 'GEE' || engine === 'GOM') && submitSource === '*' && !legacy?.link?.startsWith('@@')) {
     return { trigger: 'click', localOnly: true, ...legacy, submitAllInputs: true };
   }
   if (submitSource === '0' || submitSource === '*') return legacy;
@@ -8347,14 +8478,18 @@ function legacyStatementClickActionPreview(
     const directive = findTopLevelSlashDirective(value.raw);
     if (!directive || directive.name !== '@') continue;
     const preview = parseLegacyClickAction(value.raw.slice(directive.index + 1), schema.engine).preview;
+    if (schema.engine === 'GOM' && preview.link?.startsWith('@@')) return preview;
     const position = schema.engine === 'GOM' ? ({ TEXT: 4, IMG: 5, IMGEX: 7, PLAYIMG: 9 } as Record<string, number>)[command]
       : schema.engine === 'GEE' ? ({ TEXT: 4, IMG: 5, IMGEX: 7, PLAYIMG: 9, PLAYIMGEX: 10 } as Record<string, number>)[command] : undefined;
     const submit = positionalValue(values, position);
+    if (schema.engine === 'GOM' && command === 'TEXT' && (!submit || !stripValueSuffix(submit.raw).trim())) {
+      preview.submitAllInputs = true;
+    }
     if (preview && submit) {
       const raw = stripValueSuffix(submit.raw).trim();
       // Latest GOM help distinguishes a #-terminated title from legacy IDs.
       if (schema.engine === 'GOM' && ['IMG', 'PLAYIMG'].includes(command) && raw.endsWith('#')) return preview;
-      if (schema.engine === 'GEE' && raw === '*') { preview.submitAllInputs = true; return preview; }
+      if ((schema.engine === 'GEE' || schema.engine === 'GOM') && raw === '*') { preview.submitAllInputs = true; return preview; }
       if (/<\$/i.test(raw)) preview.dynamicFields = [...(preview.dynamicFields || []), 'submit-inputs'];
       else if (raw && raw !== '0' && raw !== '*') {
         const tokens = raw.split(',').map(part => part.trim());
@@ -8892,8 +9027,8 @@ function statementImageTextPreview(
       const offset = digit ?? (character === ':' ? 10 : undefined);
       return {
         character,
-        ...(start !== undefined && offset !== undefined
-          ? { assetRef: { archiveName: 'NewopUI', imageIndex: start + offset } }
+        ...(start !== undefined && offset !== undefined && primaryAsset
+          ? { assetRef: { ...primaryAsset, imageIndex: start + offset } }
           : {}),
       };
     };
@@ -10301,7 +10436,7 @@ function statementItemPreview(
       const geeLong = schema.id === 'gee-user-item-view-target' || schema.id === 'gee-hero-user-item-view-target';
       const slot = itemNumericValue(
         positionalValue(values, 1), 'index', diagnostics,
-        value => Number.isInteger(value) && value >= 0
+        value => Number.isInteger(value) && value >= 0 && (schema.engine !== 'GOM' || hero || (value !== 29 && value <= 120))
       );
       const frameValue = itemNumericValue(
         positionalValue(values, geeLong ? 5 : 4), 'bgtype', diagnostics,
@@ -10309,6 +10444,10 @@ function statementItemPreview(
       );
       const targetSpan = geeLong ? positionalValue(values, 7) : schema.engine === 'GOM' ? positionalValue(values, 5) : undefined;
       const viewedTarget = itemBinaryValue(targetSpan, 'target', diagnostics);
+      const selfCustomSlot = schema.engine === 'GOM' && !hero && slot !== undefined && slot >= 71 && slot <= 120
+        && (listValueMissing(targetSpan) || viewedTarget === false);
+      const dragSpan = positionalValue(values, 11);
+      const disableDrag = selfCustomSlot ? listValueMissing(dragSpan) ? false : itemBinaryValue(dragSpan, 'disable-drag', diagnostics) : undefined;
       const graySpan = schema.engine === 'GOM' ? positionalValue(values, 6) : undefined;
       const gray = schema.engine === 'GOM'
         ? itemBinaryValue(graySpan, 'grey', diagnostics) : undefined;
@@ -10334,8 +10473,7 @@ function statementItemPreview(
         equipmentSlot: slot,
         frameValue,
         ...(geeLong && viewedTarget !== undefined ? { displayTarget: viewedTarget ? 'viewed-character' : 'self' } as const : {}),
-        ...(schema.engine === 'GOM' && !hero && slot !== undefined && slot >= 71 && slot <= 120 && (!targetSpan || !stripValueSuffix(targetSpan.raw).trim() || viewedTarget === false)
-          ? { allowItemDrag: numericValue(positionalValue(values, 11)) === 1 } : {}),
+        ...(disableDrag !== undefined ? { allowItemDrag: !disableDrag } : {}),
         ...(schema.engine === 'GOM' ? {
           ...(!targetSpan
             ? { displayTarget: 'self' as const }
@@ -11072,7 +11210,17 @@ function statementContainerPreview(
   }
   if (!/(?:layout|listview|container-newline)/.test(id)) return undefined;
   if (id.includes('newline')) {
-    return { variant: 'line-break', label: '容器换行' };
+    const preview: DialogContainerPreview = { variant: 'line-break', label: '容器换行' };
+    if (schema.engine !== 'GOM') return preview;
+    const mode = cleanStaticValue(positionalValue(values, 2));
+    if (mode?.toUpperCase() === 'AT') {
+      const x = numericValue(positionalValue(values, 3));
+      const y = numericValue(positionalValue(values, 4));
+      if (Number.isSafeInteger(x) && Number.isSafeInteger(y)) preview.linePosition = { x: x!, y: y! };
+      else { preview.dynamic = true; preview.label = '定位坐标不完整或为动态值'; }
+    } else if (mode && /^[+-]?\d+$/.test(mode)) preview.lineAdvance = Number(mode);
+    else if (!listValueMissing(positionalValue(values, 2))) { preview.dynamic = true; preview.label = '换行高度无法确定'; }
+    return preview;
   }
   const isList = id.includes('listview');
   if (isList) {
@@ -11218,17 +11366,20 @@ function statementListViewPreview(
     { integer: true, minimum: keyed ? 1 : 0 }
   );
   const directionSpan = keyed ? keyedValue(values, 'direction') : positionalValue(values, 8);
-  const directionValue = listNumericField(
+  const namedDirection = !keyed && schema.engine === 'GOM' ? cleanStaticValue(directionSpan)?.toUpperCase() : undefined;
+  const axis = namedDirection === 'X' ? 'horizontal' : namedDirection === 'Y' ? 'vertical' : namedDirection === 'XY' ? 'both' : undefined;
+  if (axis) addListFieldDiagnostic(diagnostics, 'direction', directionSpan, 'static');
+  const directionValue = axis ? undefined : listNumericField(
     diagnostics,
     'direction',
     directionSpan,
-    { fallback: keyed ? 1 : 0, integer: true, allowed: keyed ? [1, 2] : [0, 1] }
+    { fallback: keyed ? 1 : 0, integer: true, allowed: keyed ? [1, 2] : schema.engine === 'GOM' ? [0, 1, 2, 3] : [0, 1] }
   );
-  const direction = directionValue === undefined
+  const direction = axis ?? (directionValue === undefined
     ? undefined
     : keyed
       ? directionValue === 2 ? 'horizontal' as const : 'vertical' as const
-      : directionValue === 1 ? 'horizontal' as const : 'vertical' as const;
+      : directionValue === 1 ? 'horizontal' as const : 'vertical' as const);
   const effectiveDefaultIndex = requestedDefaultIndex === undefined
     ? 0
     : Math.max(0, keyed ? requestedDefaultIndex - 1 : requestedDefaultIndex);
@@ -11268,7 +11419,15 @@ function statementListViewPreview(
     addReservedListField(diagnostics, 'reserved-5', positionalValue(values, 11));
   }
 
+  const reload = schema.id === 'newui-listview-996pc' && keyedValue(values, 'reload')
+    ? listNumericField(diagnostics, 'reload', keyedValue(values, 'reload'), { integer: true, allowed: [0, 1] })
+    : undefined;
   const scrollbar = buildListScrollbarDiagnostics(values, schema, sliderValue, diagnostics);
+  if (direction === 'both' && values.positional.slice(22, 33).some(span => !listValueMissing(span))) {
+    const extra = buildListScrollbarDiagnostics(values, schema, undefined, diagnostics, 11);
+    scrollbar.diagnostics.push(...extra.diagnostics.map(d => ({ ...d, axis: 'horizontal' as const })));
+    if (extra.mode === 'custom') scrollbar.mode = 'custom';
+  }
   const reservedFields = diagnostics.fieldDiagnostics
     .filter(value => value.sourceStatus === 'reserved')
     .map(value => value.field);
@@ -11284,11 +11443,13 @@ function statementListViewPreview(
     variant: 'list',
     label: '列表容器',
     ...(direction ? { direction } : {}),
+    ...(schema.engine === 'GOM' ? { gomDirection: namedDirection || '' } : {}),
     ...(gap !== undefined ? { gap } : {}),
     ...(requestedDefaultIndex !== undefined ? { requestedDefaultIndex } : {}),
     effectiveDefaultIndex,
     defaultIndex: effectiveDefaultIndex,
     ...(rememberScrollPosition !== undefined ? { rememberScrollPosition } : {}),
+    ...(reload !== undefined ? { reload: reload === 1 } : {}),
     localOnly: true,
     interactionStatus,
     ...(reservedFields.length > 0 ? { reservedFields } : {}),
@@ -11317,7 +11478,8 @@ function buildListScrollbarDiagnostics(
   values: ParsedStatementValues,
   schema: DialogStatementSchema,
   sliderValue: number | undefined,
-  fieldDiagnostics: ListViewDiagnostics
+  fieldDiagnostics: ListViewDiagnostics,
+  offset = 0
 ): {
   mode: DialogContainerPreview['scrollbarMode'];
   diagnostics: DialogListViewScrollbarDiagnostic[];
@@ -11379,15 +11541,15 @@ function buildListScrollbarDiagnostics(
     };
   }
 
-  const archive = positionalValue(values, 12);
+  const archive = positionalValue(values, 12 + offset);
   const hasAnySource = !listValueMissing(archive) || LIST_SCROLLBAR_SLOTS.some(slot => (
-    !listValueMissing(positionalValue(values, slot.legacyParameter))
+    !listValueMissing(positionalValue(values, slot.legacyParameter + offset))
   ));
   if (!hasAnySource) {
     return {
       mode: 'disabled',
       diagnostics: LIST_SCROLLBAR_SLOTS.map(slot => ({
-        field: `parameter-${slot.legacyParameter}`,
+        field: `parameter-${slot.legacyParameter + offset}`,
         role: slot.role,
         sourceStatus: 'disabled',
         status: 'disabled',
@@ -11406,10 +11568,10 @@ function buildListScrollbarDiagnostics(
     } else archiveStatus = 'invalid';
   }
   const diagnostics = LIST_SCROLLBAR_SLOTS.map(slot => {
-    const image = positionalValue(values, slot.legacyParameter);
+    const image = positionalValue(values, slot.legacyParameter + offset);
     if (archiveStatus !== 'static' || willIndex === undefined) {
       return {
-        field: `parameter-${slot.legacyParameter}`,
+        field: `parameter-${slot.legacyParameter + offset}`,
         role: slot.role,
         sourceStatus: archiveStatus,
         status: archiveStatus,
@@ -11418,7 +11580,7 @@ function buildListScrollbarDiagnostics(
       } satisfies DialogListViewScrollbarDiagnostic;
     }
     return listScrollbarSlotDiagnostic(
-      `parameter-${slot.legacyParameter}`,
+      `parameter-${slot.legacyParameter + offset}`,
       slot.role,
       image,
       imageIndex => ({ willIndex, imageIndex })
@@ -11861,6 +12023,7 @@ function summarizeCondition(
   requiredCount?: number
 ): string {
   if (conditions.length === 0) return marker === '#ELSESAY' ? '否则界面' : '默认界面';
+  if (requiredCount === 0) return marker === '#ELSESAY' ? '直接通过，不进入否则分支' : '直接通过';
   if (requiredCount !== undefined) {
     const text = `${requiredCount === 1 ? '满足任意一项' : `至少满足 ${requiredCount} 项`}: ${conditions.join(' / ')}`;
     return marker === '#ELSESAY' ? `否则: ${text}` : text;
@@ -11973,6 +12136,25 @@ function arrangeListViewChildren(parent: DialogElement, elements: DialogElement[
   const preview = parent.containerPreview!;
   const children = orderedListViewChildren(parent, elements)
     .filter(child => child.containerPreview?.variant !== 'line-break');
+  for (const child of children) {
+    const list = child.containerPreview;
+    if (list?.variant === 'list' && list.gomDirection !== undefined && !['X', 'Y', 'XY'].includes(list.gomDirection)) {
+      appendElementWarning(child, '新 GOM 嵌套子列表应使用 X、Y 或 XY 方向');
+      if (!list.dynamicFields?.includes('direction')) list.interactionStatus = 'blocked-invalid';
+    }
+  }
+  if (preview.direction === 'both') {
+    // 双向内容以各自坐标形成滚动区域，不能按单轴重新堆叠。
+    let width = 0, height = 0;
+    for (const child of children) {
+      width = Math.max(width, child.localLayoutX + child.width);
+      height = Math.max(height, child.localLayoutY + child.height);
+    }
+    preview.contentWidth = width;
+    preview.contentHeight = height;
+    preview.scrollOffset = 0;
+    return;
+  }
   const horizontal = preview.direction === 'horizontal';
   const gap = Number.isFinite(preview.gap) ? Number(preview.gap) : 0;
   const starts: number[] = [];
@@ -12059,8 +12241,10 @@ function arrangeLegacyContainerFlow(parent: DialogElement, elements: DialogEleme
     if (child.containerPreview?.variant === 'line-break') {
       child.localLayoutX = cursorX;
       child.localLayoutY = cursorY;
-      cursorX = 0;
-      cursorY += Math.max(20, lineHeight);
+      const next = child.containerPreview;
+      cursorX = next.linePosition?.x ?? 0;
+      cursorY = next.linePosition?.y ?? (cursorY + (next.lineAdvance ?? Math.max(20, lineHeight)));
+      if (next.dynamic) appendElementWarning(child, next.label + '，已按默认行高预览');
       lineHeight = 20;
       continue;
     }
@@ -12944,8 +13128,21 @@ function cleanTargetLabel(value: string): string {
     .replace(/[>,}\]]+$/, '');
 }
 
-function directiveName(line: string): string | undefined {
-  const match = /^\s*#(IF|OR|ACT|ELSEACT|SAY|ELSESAY)(?:\s*\([^)]*\))?\s*$/i.exec(line);
+function previewThreshold(line: string, engine: EngineId): Pick<DialogConditionGroup, 'requiredCount' | 'countExpression'> {
+  const counted = engine === 'GOM' && /^\s*#IFCOUNT\s*\((.+)\)\s*(?:;.*)?$/i.exec(line);
+  if (counted) {
+    const expression = counted[1].trim();
+    return /^\d+$/.test(expression) ? { requiredCount: Number(expression) } : { countExpression: expression };
+  }
+  const threshold = /^\s*#IF\s*\(\s*(\d+)\s*\)\s*(?:;.*)?$/i.exec(line);
+  if (!threshold || (engine !== 'GOM' && engine !== 'GEE')) return {};
+  // #IF(0) 要求全部符合。只有 #IFCOUNT(0) 无条件通过。
+  return Number(threshold[1]) === 0 ? {} : { requiredCount: Number(threshold[1]) };
+}
+
+function directiveName(line: string, engine: EngineId): string | undefined {
+  if (engine === 'GOM' && /^\s*#IFCOUNT\s*\(.+\)\s*(?:;.*)?$/i.test(line)) return 'IF';
+  const match = /^\s*#(IF|OR|ACT|ELSEACT|SAY|ELSESAY)(?:\s*\([^)]*\))?\s*(?:;.*)?$/i.exec(line);
   return match?.[1].toUpperCase();
 }
 

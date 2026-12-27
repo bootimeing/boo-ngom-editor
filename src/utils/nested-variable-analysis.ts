@@ -3,7 +3,7 @@ import { isScriptCommentLine, scriptCodeBeforeComment } from './script-labels';
 import { EngineId } from '../types';
 import { maskDialogContainerIds } from './script-container-ids';
 import { computeStaticNumericOperation, evaluateStaticFormula } from './script-static-arithmetic';
-import { runtimePreviewOutputIndexes, runtimePreviewOutputFamilyIndexes, runtimePreviewImplicitOutputs } from '../ui-dialog/preview-command-outputs';
+import { clearVariableRange, isRuntimeFamilyMember, runtimePreviewOutputIndexes, runtimePreviewOutputFamilyIndexes, runtimePreviewImplicitOutputs } from '../ui-dialog/preview-command-outputs';
 
 const MAX_INFERRED_VALUES = 512;
 const MAX_PERSONAL_FLAG = 1024;
@@ -155,6 +155,7 @@ interface MoveConstraint {
 
 interface FormulaConstraint {
   kind: 'formula';
+  mode?: string;
   target: string;
   expression: string;
   label: string;
@@ -315,7 +316,7 @@ export function extractPersonalFlagReferences(text: string): PersonalFlagReferen
   let say = false;
   for (const [line, content] of text.split(/\r\n|\r|\n/).entries()) {
     if (/^\s*\[@/.test(content)) say = false;
-    const block = /^\s*#(ACT|ELSEACT|SAY|ELSESAY|IF|AND|OR)\b/i.exec(content);
+    const block = /^\s*#(ACT|ELSEACT|SAY|ELSESAY|IF|IFCOUNT|AND|OR)\b/i.exec(content);
     if (block) say = /^(SAY|ELSESAY)$/i.test(block[1]);
     if (say) sayLines.add(line);
   }
@@ -568,6 +569,7 @@ function solveSourceFlow(
   for (const line of lines) {
     const returns = /^\s*(?:#(?:ACT|ELSEACT)\s+)?RETURN\b(.*)$/i.exec(line);
     if (returns) addDependencies(returns[1]);
+    if (parsed.engine === 'GOM' && /^\s*(?:#IFCOUNT\b|CLEARVAR\b)/i.test(line)) addDependencies(line);
   }
   for (let round = 0; round < 32; round++) {
     const count = relevant.size;
@@ -606,27 +608,29 @@ function solveSourceFlow(
   let condition = false;
   for (const line of lines) {
     if (/^\s*\[@/.test(line)) { action = true; condition = false; }
-    const directive = /^\s*#(ACT|ELSEACT|SAY|ELSESAY|IF|OR)\b\s*(.*)$/i.exec(line);
+    const directive = /^\s*#(ACT|ELSEACT|SAY|ELSESAY|IF|IFCOUNT|OR)\b\s*(.*)$/i.exec(line);
     if (directive) {
       action = /^(ACT|ELSEACT)$/i.test(directive[1]);
-      condition = /^(IF|OR)$/i.test(directive[1]);
+      condition = /^(IF|IFCOUNT|OR)$/i.test(directive[1]);
     }
-    const content = directive ? directive[2] : line;
-    const command = /^\s*(?:<\$[^>]+>\.)?([A-Za-z]+)\b\s*([\s\S]*)$/.exec(content);
+    const content = (directive ? directive[2] : line).replace(/^\s*(?:NOT\s+)+/i, '');
+    const command = /^\s*(?:<\$[^>]+>\.|(?:M|L|FL|BB|H|HERO)\.(?=GETMONAFFIX(?:INFO)?\b|GETSLAVEINFO\b))?([A-Za-z]+)\b\s*([\s\S]*)$/i.exec(content);
     commands.push({ name: command?.[1].toUpperCase() || '', rest: command?.[2] || '',
       action: action && !isScriptCommentLine(line), condition: condition && !isScriptCommentLine(line),
       foreign: /^\s*<\$[^>]+>\./.test(content) });
   }
   const successors: number[][] = lines.map(() => []);
+  const thresholdEdges = new Map<number, { expression: string; count: number; yes: number[]; no: number[]; body: number }>();
+  const conditionStart = (line: string) => /^\s*#IF\b/i.test(line) || (parsed.engine === 'GOM' && /^\s*#IFCOUNT\b/i.test(line));
   const comparisons = new Map<number, {target: string; value: string; yes: number[]; no: number[]}>();
   const canExitWithoutNext = new Set<number>();
   for (const root of roots) {
     const end = ends.get(root) || lines.length;
     for (let i = root; i < end - 1; i++) successors[i] = [i + 1];
     for (let i = root; i < end; i++) {
-      if (!/^\s*#IF\b/i.test(lines[i])) continue;
+      if (!conditionStart(lines[i])) continue;
       let join = i + 1;
-      while (join < end && !/^\s*#IF\b/i.test(lines[join])) join++;
+      while (join < end && !conditionStart(lines[join])) join++;
       const sections: Array<{ line: number; positive: boolean }> = [];
       for (let cursor = i + 1; cursor < join; cursor++) {
         const section = /^\s*#(ACT|SAY|ELSEACT|ELSESAY)\b/i.exec(lines[cursor]);
@@ -654,6 +658,13 @@ function solveSourceFlow(
       successors[sections[0].line - 1] = hasCondition
         ? [...new Set([...nextByBranch.get(true)!, ...nextByBranch.get(false)!])]
         : nextByBranch.get(true)!;
+      const threshold = parsed.engine === 'GOM' && /^\s*#IFCOUNT\s*\((.*)\)\s*$/i.exec(lines[i]);
+      if (threshold) {
+        const count = lines.slice(i + 1, sections[0].line).filter(line => line.trim() && !isScriptCommentLine(line) && !/^\s*#/.test(line)).length;
+        const yes = nextByBranch.get(true)!, no = nextByBranch.get(false)!;
+        thresholdEdges.set(i, { expression: threshold[1].trim(), count, yes, no, body: i + 1 });
+        successors[i] = [...new Set([i + 1, ...yes, ...no])];
+      }
       // Plain #IF conditions are conjunctive. A successful integer equality also
       // constrains later CHECKs inside the condition, before the first #ACT.
       if (/^\s*#IF\s*$/i.test(lines[i]) && !lines.slice(i + 1, sections[0].line).some(line => /^\s*#/.test(line))) {
@@ -763,6 +774,18 @@ function solveSourceFlow(
       }
       return state;
     }
+    const threshold = thresholdEdges.get(line);
+    if (threshold) {
+      const result = evaluateFlagExpression(threshold.expression, labelsByLine[line] || '', outgoing.values, outgoing.complete, parsed);
+      if (result?.complete && result.values.size) {
+        const possible = [...result.values].some(raw => {
+          const count = /^[+-]?\d+$/.test(raw) ? Number(raw) : -1;
+          return count === 0 ? threshold.yes.includes(next)
+            : count < 0 || count > threshold.count ? threshold.no.includes(next) : threshold.body === next;
+        });
+        if (!possible) return undefined;
+      }
+    }
     const test = comparisons.get(line);
     if (!test || !relevant.has(test.target)) return outgoing;
     const yes = test.yes.includes(next), no = test.no.includes(next);
@@ -783,7 +806,7 @@ function solveSourceFlow(
     const command = commands[line];
     const label = labelsByLine[line] || '';
     if (!command.action && !command.condition) return state;
-    if (command.foreign) {
+    if (command.foreign && !runtimePreviewOutputIndexes(command.name, parsed.engine || 'GOM')) {
       for (const target of trackedNames(state)) {
         state.complete.set(target, false);
         state.reasons.set(target, ['对象前缀的变量归属尚未建模']);
@@ -851,7 +874,18 @@ function solveSourceFlow(
       }
     }
     const parts = splitArguments(command.rest);
-    if (command.action && command.name === 'CSVOPENCACHE') {
+    if (command.action && command.name === 'CLEARVAR' && parsed.engine === 'GOM') {
+      const range = clearVariableRange(parts, parsed.engine);
+      if (range) {
+        const raw = parts[2] ?? (range.family === 'N' ? '0' : '');
+        const value = range.dynamic ? undefined : evaluateTemplate(raw, label, incoming.values, incoming.complete, parsed);
+        for (const target of trackedNames(state)) {
+          if (!target.startsWith(range.family) || !/^\d+$/.test(target.slice(1))) continue;
+          const slot = Number(target.slice(1));
+          if (slot >= range.first && slot < range.end) write(state, target, value, line, raw, 'CLEARVAR ' + target);
+        }
+      }
+    } else if (command.action && command.name === 'CSVOPENCACHE') {
       const alias = tableAliasFromPath(parts[0] || '');
       write(state, `__CSV_${alias}`, parts[0] && !/<\$/.test(parts[0]) ? { values: new Set([parts[0]]), complete: true } : undefined,
         line, command.rest, `CSVOPENCACHE ${alias}`);
@@ -923,7 +957,7 @@ function solveSourceFlow(
     }
     for (const index of runtimePreviewOutputFamilyIndexes(command.name, parsed.engine || 'GOM') || []) {
       const prefix = normalizeAssignmentTarget(parts[index] || '');
-      if (prefix) for (const target of trackedNames(state)) if (target.startsWith(prefix) && /^\d+$/.test(target.slice(prefix.length))) {
+      if (prefix) for (const target of trackedNames(state)) if (isRuntimeFamilyMember(target, prefix, parts, parsed.engine || 'GOM')) {
         write(state, target, undefined, line, command.rest, `${command.name}（输出变量族）`);
       }
     }
@@ -1259,14 +1293,14 @@ function parseScript(
       actionContext = true;
       continue;
     }
-    const directive = /^\s*#(ACT|ELSEACT|SAY|ELSESAY|IF|OR)\b\s*(.*)$/i.exec(line);
+    const directive = /^\s*#(ACT|ELSEACT|SAY|ELSESAY|IF|IFCOUNT|OR)\b\s*(.*)$/i.exec(line);
     if (directive) {
       actionContext = /^(ACT|ELSEACT)$/i.test(directive[1]);
       if (!directive[2]) continue;
       line = directive[2];
     }
 
-    const command = /^\s*(?:<\$[^>]+>\.)?([A-Za-z]+)\b([\s\S]*)$/i.exec(line);
+    const command = /^\s*(?:<\$[^>]+>\.|(?:M|L|FL|BB|H|HERO)\.(?=GETMONAFFIX(?:INFO)?\b|GETSLAVEINFO\b))?([A-Za-z]+)\b([\s\S]*)$/i.exec(line);
     if (!command) continue;
     const name = command[1].toUpperCase();
     const rest = command[2].trim();
@@ -1353,11 +1387,13 @@ function parseScript(
 
     if (name === 'FORMULATION') {
       const parts = splitArguments(rest);
+      const mode = options.engine === 'GOM' && parts.length >= 3 && /^[01]$/.test(parts[parts.length - 1])
+        ? parts.pop() : undefined;
       const rawTarget = parts[parts.length - 1];
       const target = normalizeAssignmentTarget(rawTarget || '');
       if (parts.length >= 2 && target) {
         assignments.push({
-          kind: 'formula',
+          kind: 'formula', mode,
           target,
           expression: rest.slice(0, rest.lastIndexOf(rawTarget)).trim(),
           label: currentLabel,
@@ -1670,7 +1706,7 @@ function evaluateAssignment(
 
   const formulaValues = new Set<string>();
   for (const expression of evaluated.values) {
-    const result = evaluateStaticFormula(expression, parsed.engine);
+    const result = evaluateStaticFormula(expression, parsed.engine, assignment.mode);
     if (result === undefined) return undefined;
     formulaValues.add(result);
   }
@@ -2643,11 +2679,14 @@ function splitArguments(value: string): string[] {
   let start = -1;
   let angle = 0;
   let parentheses = 0;
+  let quoted = false;
   for (let index = 0; index <= value.length; index++) {
     const character = value[index] || ' ';
     if (start < 0 && !/\s/.test(character)) start = index;
     if (start < 0) continue;
-    if (character === '<') angle++;
+    if (character === '"' && value[index - 1] !== '\\') quoted = !quoted;
+    if (quoted) continue;
+    if (character === '<' && value[index + 1] === '$') angle++;
     else if (character === '>' && angle > 0) angle--;
     else if (character === '(') parentheses++;
     else if (character === ')' && parentheses > 0) parentheses--;
