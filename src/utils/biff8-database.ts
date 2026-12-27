@@ -21,6 +21,7 @@ interface Biff8TableSource extends DatabaseTableInfo {
   lastDataRow: number;
   columnIndexes: Record<string, number>;
   protocolDigest: string;
+  sourceSha256: string;
 }
 
 interface ActiveWorkbook {
@@ -42,6 +43,7 @@ const TABLE_SPECS = [
 ] as const;
 
 const PROTOCOL_ROW_COUNT = 3;
+const BIFF8_ROW_LIMIT = 65536;
 const FIELD_DOCUMENTATION: Record<string, Record<string, Biff8FieldDocumentation>> = {
   cfg_item: {
     idx: {
@@ -193,33 +195,87 @@ export class Biff8DatabaseSession {
 
   createRow(tableId: string, values: Record<string, unknown>, autoBackup = true): DatabaseMutationResult {
     const source = this.getSource(tableId);
-    const active = this.getActive(source);
-    const rowIndex = source.lastDataRow + 1;
-    const entries = normalizeMutationValues(source, values);
+    return this.insertRow(source, source.lastDataRow + 1, normalizeMutationValues(source, values), 'create', autoBackup);
+  }
 
-    for (const column of source.columns) {
-      const columnIndex = source.columnIndexes[column];
-      const entry = entries.find(([name]) => name === column);
+  insertBlankRowAfter(tableId: string, rowId: unknown, autoBackup = true): DatabaseMutationResult {
+    const source = this.getSource(tableId);
+    const rowIndex = normalizeWorksheetRowId(source, rowId) + 1;
+    return this.insertRow(source, rowIndex, [], 'insert', autoBackup);
+  }
+
+  private insertRow(
+    source: Biff8TableSource,
+    rowIndex: number,
+    entries: [string, unknown][],
+    operation: 'create' | 'insert',
+    autoBackup: boolean
+  ): DatabaseMutationResult {
+    const lastDataRow = source.lastDataRow + 1;
+    if (lastDataRow >= BIFF8_ROW_LIMIT) throw new Error('XLS 已达到 65536 行上限，无法再插入记录');
+    const active = this.takeEditSnapshot(source);
+    const sheet = active.worksheet;
+    const range = worksheetRange(sheet);
+    for (const merge of sheet['!merges'] || []) {
+      if (merge.e.r < rowIndex) continue;
+      if (merge.s.r < rowIndex) throw new Error('插入位置跨越合并单元格，请先取消合并');
+      merge.s.r++;
+      merge.e.r++;
+    }
+    // Move raw cells backwards, including columns without a protocol name and sparse gaps.
+    for (let row = lastDataRow; row > rowIndex; row--) {
+      for (let column = range.s.c; column <= range.e.c; column++) {
+        const target = XLSX.utils.encode_cell({ r: row, c: column });
+        const previous = sheet[XLSX.utils.encode_cell({ r: row - 1, c: column })];
+        if (previous) sheet[target] = previous;
+        else delete sheet[target];
+      }
+    }
+    const rows = sheet['!rows'];
+    if (rows && rowIndex < rows.length) rows.splice(rowIndex, 0, {});
+
+    const values = new Map(entries.map(([column, value]) => [source.columnIndexes[column], value]));
+    for (let column = range.s.c; column <= range.e.c; column++) {
       setWorksheetCell(
-        active.worksheet,
+        sheet,
         rowIndex,
-        columnIndex,
-        entry ? entry[1] : '',
-        findStyleTemplate(active.worksheet, rowIndex - 1, columnIndex)
+        column,
+        values.get(column) ?? '',
+        findStyleTemplate(sheet, rowIndex - 1, column)
       );
     }
-    expandWorksheetRange(active.worksheet, rowIndex);
+    expandWorksheetRange(sheet, lastDataRow);
     const backupPath = this.persistMutation(source, active, autoBackup);
-    source.lastDataRow = rowIndex;
+    source.lastDataRow = lastDataRow;
     source.rowCount++;
     this.refreshCatalog(source, 1);
     return {
-      operation: 'create',
-      tableId,
+      operation,
+      tableId: source.id,
       rowCount: source.rowCount,
       backupPath,
       rowId: rowIndex + 1,
+      ...(operation === 'insert' ? { rowIndex: rowIndex - source.dataStartRow } : {}),
     };
+  }
+
+  renumberIdx(tableId: string, autoBackup = true): DatabaseMutationResult {
+    const source = this.getSource(tableId);
+    if (!source.idxColumn) throw new Error('当前表缺少唯一的 IDX 字段，无法自动排序');
+    const active = this.takeEditSnapshot(source);
+    const column = source.columnIndexes[source.idxColumn];
+    let changed = false;
+    for (let row = source.dataStartRow; row <= source.lastDataRow; row++) {
+      const value = row - source.dataStartRow;
+      if (cellValue(active.worksheet, row, column) === value) continue;
+      setWorksheetCell(active.worksheet, row, column, value);
+      changed = true;
+    }
+    if (!changed) return { operation: 'renumber', tableId, rowCount: source.rowCount, backupPath: '', unchanged: true };
+    const backupPath = this.persistMutation(source, active, autoBackup);
+    source.columnTypes[source.idxColumn] = 'NUMERIC';
+    this.refreshCatalog(source, 0);
+    return { operation: 'renumber', tableId, rowCount: source.rowCount, backupPath };
   }
 
   updateRow(
@@ -369,6 +425,16 @@ export class Biff8DatabaseSession {
     return this.active;
   }
 
+  private takeEditSnapshot(source: Biff8TableSource): ActiveWorkbook {
+    const active = this.getActive(source);
+    // Never expose partially shifted rows through the cache if validation or backup fails.
+    this.releaseActive();
+    if (source.sourceSha256 !== active.sourceSha256 || sha256(fs.readFileSync(source.filePath)) !== active.sourceSha256) {
+      throw new Error(`${source.fileName} 已被其他程序修改，请重新打开数据库后重试`);
+    }
+    return active;
+  }
+
   private persistMutation(source: Biff8TableSource, active: ActiveWorkbook, autoBackup: boolean): string {
     const current = fs.readFileSync(source.filePath);
     if (sha256(current) !== active.sourceSha256) {
@@ -404,6 +470,7 @@ export class Biff8DatabaseSession {
         // Publish the verified candidate by atomic rename so a failed write leaves the original intact.
         fs.renameSync(temporaryPath, target);
       }
+      source.sourceSha256 = sha256(output);
     } catch (error) {
       if (backupPath) {
         try { fs.copyFileSync(backupPath, target); } catch { /* preserve the original failure */ }
@@ -431,7 +498,8 @@ export class Biff8DatabaseSession {
 }
 
 function readTableSource(filePath: string, name: string, label: string): Biff8TableSource {
-  const workbook = readWorkbook(fs.readFileSync(filePath));
+  const input = fs.readFileSync(filePath);
+  const workbook = readWorkbook(input);
   const sheetName = workbook.SheetNames[0];
   const worksheet = workbook.Sheets[sheetName];
   if (!sheetName || !worksheet) throw new Error(`${path.basename(filePath)} 没有可读取的工作表`);
@@ -445,6 +513,7 @@ function readTableSource(filePath: string, name: string, label: string): Biff8Ta
   }
 
   const columns: string[] = [];
+  const idxColumns: string[] = [];
   const columnLabels: Record<string, string> = {};
   const columnDescriptions: Record<string, string> = {};
   const columnIndexes: Record<string, number> = {};
@@ -455,6 +524,7 @@ function readTableSource(filePath: string, name: string, label: string): Biff8Ta
     const versionIndex = String(cellValue(worksheet, 0, columnIndex) ?? columnIndex).replace(/^\/\/;ver$/i, '0');
     const baseName = rawName || `Reserved${versionIndex || columnIndex}`;
     const column = uniqueColumnName(baseName, used);
+    if (/^idx$/i.test(rawName)) idxColumns.push(column);
     const protocolDescription = cleanProtocolLabel(cellValue(worksheet, 1, columnIndex));
     const documented = rawName ? fieldDocumentation[rawName.toLocaleLowerCase()] : undefined;
     const description = documented?.description
@@ -482,6 +552,7 @@ function readTableSource(filePath: string, name: string, label: string): Biff8Ta
     kind: 'biff8',
     rowCount: Math.max(0, lastDataRow - PROTOCOL_ROW_COUNT + 1),
     columns,
+    idxColumn: idxColumns.length === 1 ? idxColumns[0] : undefined,
     columnTypes,
     columnLabels,
     columnDescriptions,
@@ -493,6 +564,7 @@ function readTableSource(filePath: string, name: string, label: string): Biff8Ta
     lastDataRow,
     columnIndexes,
     protocolDigest: protocolDigest(worksheet),
+    sourceSha256: sha256(input),
   };
 }
 
@@ -777,6 +849,7 @@ function toPublicTableInfo(source: Biff8TableSource): DatabaseTableInfo {
     kind: source.kind,
     rowCount: source.rowCount,
     columns: [...source.columns],
+    idxColumn: source.idxColumn,
     columnTypes: { ...source.columnTypes },
     columnLabels: { ...source.columnLabels },
     columnDescriptions: { ...source.columnDescriptions },

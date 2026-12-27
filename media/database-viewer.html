@@ -19,7 +19,7 @@ button{color:var(--text)}
 .tab{height:31px;padding:0 12px;border:1px solid transparent;border-bottom:0;background:transparent;color:#aeb5c0;cursor:pointer;white-space:nowrap}
 .tab:hover{background:#272b32;color:#fff}
 .tab.active{border-color:var(--line);background:var(--panel);color:var(--accent)}
-.actions{display:flex;align-items:center;gap:6px;min-height:43px;padding:5px 10px;border-bottom:1px solid var(--line);background:#1d2025}
+.actions{display:flex;flex-wrap:wrap;flex:none;align-items:center;gap:6px;min-height:43px;padding:5px 10px;border-bottom:1px solid var(--line);background:#1d2025}
 .command-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:31px;padding:0 10px;border:1px solid #454b56;border-radius:4px;background:#272b32;cursor:pointer;white-space:nowrap}
 .command-button:hover:not(:disabled){border-color:#647080;background:#323740}
 .command-button.primary{border-color:#237e94;background:#176b82;color:#fff}
@@ -152,6 +152,7 @@ button{color:var(--text)}
 <section class="actions" aria-label="数据库操作">
   <button class="command-button" id="openDatabaseFile" type="button">打开数据库…</button>
   <button class="command-button" id="reloadDatabaseSource" type="button" title="重新打开当前数据库并丢弃旧撤销历史">重新打开</button>
+  <button class="command-button" id="renumberIdx" type="button" disabled>IDX 自动排序</button>
   <label class="backup-toggle" title="关闭后，保存数据库时不保留备份，关闭期间保存的修改无法用 Ctrl+Z 撤回。">
     <input id="autoBackupSwitch" type="checkbox" role="switch" checked disabled> 自动备份
   </label>
@@ -252,7 +253,8 @@ button{color:var(--text)}
 <div class="row-context" id="rowContextMenu" hidden>
   <button class="menu-button" id="contextIncrementCells" type="button">递增</button>
   <div class="menu-separator"></div>
-  <button class="menu-button" id="contextAddRow" type="button">新增空行</button>
+  <button class="menu-button" id="contextInsertRow" type="button" title="在此行下方插入一行">插入空行</button>
+  <button class="menu-button" id="contextAddRow" type="button">新增记录</button>
   <button class="menu-button" id="contextCopyRow" type="button">复制此行</button>
   <button class="menu-button" id="contextPasteRow" type="button">粘贴到此行</button>
   <div class="menu-separator"></div>
@@ -564,6 +566,7 @@ function renderTabs(){
   });
 }
 function selectTable(tableId){
+  if(mutationPending)return;
   cancelCellEdit();
   currentTable=tables.find(function(table){return table.id===tableId})||null;
   if(!currentTable)return;
@@ -582,8 +585,10 @@ function setLoading(visible,text){
 }
 function requestPage(options){
   if(!currentTable||mutationPending)return;
+  hideRowContextMenu();
   var quiet=options===true;
   activeRequestId=++requestId;document.getElementById('table').dataset.ready='false';
+  updateActionState();
   if(!quiet)setLoading(true);
   vscode.postMessage({
     type:'loadDatabasePage',requestId:activeRequestId,tableId:currentTable.id,
@@ -612,6 +617,7 @@ function loadPage(message){
   currentColumns=nextColumns;currentRows=message.rows||[];totalRows=Number(message.total||0);
   pageIndex=Math.floor(Number(message.offset||0)/Number(message.limit||pageSize));selectedRow=-1;
   var finish=function(){
+    document.getElementById('table').dataset.ready='true';
     updatePager();setLoading(false);updateActionState();
     if(!viewportToRestore)resetTableViewport();
     if(rowIdToSelect!==null){
@@ -619,14 +625,16 @@ function loadPage(message){
       if(selectedIndex>=0){selectRow(selectedIndex);requestVisualDetail(currentRows[selectedIndex]);var selectedComponent=getGridRow(selectedIndex);if(!viewportToRestore&&selectedComponent)void selectedComponent.scrollTo('nearest',false)}
     }
     var restoredBounds=resolveSavedGridBounds(boundsToRestore);
-    if(restoredBounds)selectGridBounds(restoredBounds,false);
+    if(restoredBounds){
+      selectGridBounds(restoredBounds,false);
+      if(boundsToRestore.focusInsertedRow)getGridViewport().focus({preventScroll:true});
+    }
     // Restore last, after selection/range work. Native scroll extents clamp
     // shortened results without trying to resurrect removed rows or fields.
     if(viewportToRestore){
       var viewport=getGridViewport();viewport.scrollLeft=viewportToRestore.left;viewport.scrollTop=viewportToRestore.top;
     }
     if(pendingNotice){document.getElementById('status').textContent=pendingNotice;pendingNotice=''}
-    document.getElementById('table').dataset.ready='true';
     setTimeout(updateFillHandle,0);
   };
   if(!reuseGrid){renderTable(finish);return}
@@ -841,6 +849,10 @@ function updateActionState(){
   document.getElementById('autoBackupSwitch').disabled=mutationPending||autoBackupUpdating;
   document.getElementById('openDatabaseFile').disabled=mutationPending;
   document.getElementById('reloadDatabaseSource').disabled=mutationPending;
+  var idxButton=document.getElementById('renumberIdx');
+  var hasIdx=currentTable&&currentTable.editable&&currentTable.idxColumn;
+  idxButton.disabled=!hasIdx||!currentTable.rowCount||autoBackupUpdating||!databaseGridReadyForEdit();
+  idxButton.title=hasIdx?'按默认顺序将整表 '+currentTable.idxColumn+' 从 0 开始连续编号':'当前表没有可写的 IDX 字段';
   document.getElementById('addDatabaseRow').disabled=!(currentTable&&currentTable.editable&&!mutationPending);
   document.getElementById('manageFields').disabled=!(currentTable&&currentTable.schemaEditable&&!mutationPending);
   document.getElementById('refreshPage').disabled=!currentTable||mutationPending;
@@ -984,6 +996,46 @@ function sendCreateDatabaseRow(values){
   restoreTableViewport=null;
   beginMutation('正在新增记录...');
   vscode.postMessage({type:'createDatabaseRow',requestId:activeMutationRequestId,tableId:currentTable.id,values:values});
+}
+function hasCustomView(){
+  return !!(sortColumn||document.getElementById('search').value.trim()||buildEquipmentFilters(equipmentFilter,currentColumns).length);
+}
+function insertBlankRow(){
+  var row=currentRows[selectedRow],table=currentTable;
+  if(!row||!table||!table.editable||!databaseGridReadyForEdit()||autoBackupUpdating)return;
+  var warnings=[];
+  if(table.kind==='access'||(table.rowIdAlias&&table.rowIdAlias===table.idxColumn)){
+    warnings.push('新行将使用下一编号。连续占用的编号会顺延，脚本和其他表中的引用不会同步修改。');
+  }
+  if(hasCustomView())warnings.push('插入后将清除筛选和排序，按默认顺序显示新行。');
+  var insert=function(){
+    if(currentTable!==table||!databaseGridReadyForEdit())return;
+    clearTimeout(searchTimer);
+    restoreTableViewport=null;restoreRangeBounds=null;pendingSelectRowId=null;
+    beginMutation('正在插入空行...');
+    vscode.postMessage({type:'insertDatabaseRowAfter',requestId:activeMutationRequestId,tableId:table.id,rowId:row.__booRowId});
+  };
+  if(!warnings.length){insert();return}
+  if(!autoBackupEnabled)warnings.push('自动备份已关闭，此操作无法撤回。');
+  showConfirmDialog('在所选记录下方插入空行',warnings.join('\n'),'插入空行',insert);
+}
+function renumberIdx(){
+  var table=currentTable;
+  if(!table||!table.editable||!table.idxColumn||!table.rowCount||autoBackupUpdating||!databaseGridReadyForEdit())return;
+  var order=table.kind==='access'?'当前编号升序':'原始行序';
+  var message=table.name+' 共 '+table.rowCount+' 行，将按'+order+'把整表 '+table.idxColumn+' 改为 0 至 '+(table.rowCount-1)+'，每行加 1。';
+  if(hasCustomView())message+='\n筛选和临时排序会清除，其他页和隐藏行也会参与。';
+  if(table.kind==='biff8'&&table.name==='cfg_item')message+='\n996PC 物品编号建议从 10000 开始，请确认版本允许从 0 编号。';
+  message+='\n脚本和其他表中的旧编号不会同步修改。';
+  message+=autoBackupEnabled?'\n可用 Ctrl+Z 撤回本次修改。':'\n自动备份已关闭，此操作无法撤回。';
+  showConfirmDialog('IDX 自动排序',message,'确认排序',function(){
+    if(currentTable!==table||!databaseGridReadyForEdit())return;
+    clearTimeout(searchTimer);
+    restoreTableViewport=hasCustomView()?null:captureGridViewport();
+    restoreRangeBounds=null;pendingSelectRowId=null;
+    beginMutation('正在为整表重新编号...');
+    vscode.postMessage({type:'renumberDatabaseIdx',requestId:activeMutationRequestId,tableId:table.id});
+  });
 }
 function sendUpdateDatabaseRow(row,values,knownRollback){
   restoreTableViewport=captureGridViewport();restoreRangeBounds=captureGridRange();pendingSelectRowId=row.__booRowId;
@@ -1149,6 +1201,9 @@ function showRowContextMenu(event,rowComponent){
   document.getElementById('contextPasteRow').disabled=!canPaste;
   document.getElementById('contextDeleteRow').disabled=!hasRow||!editable;
   document.getElementById('contextAddRow').disabled=!editable;
+  var insert=document.getElementById('contextInsertRow'),missingKey=currentTable&&currentTable.kind==='access'&&!currentTable.idxColumn;
+  insert.disabled=!hasRow||!editable||missingKey||!databaseGridReadyForEdit()||autoBackupUpdating;
+  insert.title=missingKey?'MDB 插入空行需要可写的整数 IDX 字段':'在此行下方插入一行';
   var menu=document.getElementById('rowContextMenu');menu.hidden=false;
   var bounds=menu.getBoundingClientRect();
   menu.style.left=Math.max(4,Math.min(event.clientX,window.innerWidth-bounds.width-4))+'px';
@@ -1230,17 +1285,29 @@ function loadMutationResult(message){
   }
   databaseTotal=Number(message.totalCount||databaseTotal);updateInfo();renderTabs();
   var operation=message.result&&message.result.operation;
-  var labels={create:'新增完成',update:'修改完成',delete:'删除完成',schema:'字段更新完成'};
+  var labels={create:'新增完成',insert:'已在所选行下方插入空行',renumber:message.result.unchanged?'IDX 已连续，无需修改':'整表 IDX 已从 0 连续编号',update:'修改完成',delete:'删除完成',schema:'字段更新完成'};
   var backup=message.result&&message.result.backupPath?String(message.result.backupPath).split(/[\\/]/).pop():'';
   var detailNotice=pendingNotice;
   pendingNotice=(labels[operation]||'数据库更新完成')+(backup?' | 备份: '+backup:'')+(detailNotice?' | '+detailNotice:'');
   if(operation==='schema'){
     document.getElementById('schemaModal').hidden=true;equipmentFilter=null;sortColumn='';restoreRangeBounds=null;document.getElementById('search').value='';populateSearchColumns(currentTable.columns||[]);renderEquipmentFilters();
   }
-  if(operation==='create'){
+  if(operation==='insert'||operation==='renumber'){
+    if(hasCustomView())pageIndex=0;
+    equipmentFilter=activeEquipmentFilters()[0];sortColumn='';sortDirection='asc';
+    document.getElementById('search').value='';document.getElementById('searchColumn').value='';renderEquipmentFilters();
+    if(operation==='insert'){
+      pageIndex=Math.floor(message.result.rowIndex/pageSize);pendingSelectRowId=message.result.rowId;
+      var field=getNameColumn(currentColumns);
+      if(!field||!databaseColumnEditable(field))field=currentColumns.find(databaseColumnEditable);
+      restoreRangeBounds={startRowId:pendingSelectRowId,endRowId:pendingSelectRowId,startField:field,endField:field,focusInsertedRow:true};
+    }else{
+      selectedRow=-1;vscode.postMessage({type:'clearDatabaseDetail',tableName:currentTable.name,tableLabel:currentTable.label});
+    }
+  }else if(operation==='create'){
     pendingSelectRowId=message.result.rowId;equipmentFilter=activeEquipmentFilters()[0];sortColumn='';sortDirection='asc';restoreRangeBounds=null;
     document.getElementById('search').value='';document.getElementById('searchColumn').value='';renderEquipmentFilters();
-    pageIndex=Math.max(0,Math.ceil(Number(currentTable.rowCount||0)/pageSize)-1);
+    pageIndex=message.result.rowIndex==null?Math.max(0,Math.ceil(Number(currentTable.rowCount||0)/pageSize)-1):Math.floor(message.result.rowIndex/pageSize);
   }else{
     var pages=Math.max(1,Math.ceil(Number(currentTable.rowCount||0)/pageSize));pageIndex=Math.min(pageIndex,pages-1);
   }
@@ -1267,7 +1334,11 @@ function loadUndoResult(message){
   if((currentTable.columns||[]).indexOf(previousSearchColumn)>=0)document.getElementById('searchColumn').value=previousSearchColumn;
   renderTabs();renderEquipmentFilters();updateInfo();
   pendingSelectRowId=result.revertedOperation==='create'?null:(result.rowId==null?pendingSelectRowId:result.rowId);
-  var labels={create:'新增记录',update:'修改记录',delete:'删除记录',schema:'字段变更'};
+  if(result.revertedOperation==='insert'||result.revertedOperation==='renumber'){
+    pendingSelectRowId=null;restoreRangeBounds=null;
+    vscode.postMessage({type:'clearDatabaseDetail',tableName:currentTable.name,tableLabel:currentTable.label});
+  }
+  var labels={create:'新增记录',insert:'插入空行',renumber:'IDX 自动排序',update:'修改记录',delete:'删除记录',schema:'字段变更'};
   var backup=result.backupPath?String(result.backupPath).split(/[\\/]/).pop():'';
   pendingNotice='已撤回上一步'+(labels[result.revertedOperation]||'数据库修改')+(backup?' | 撤回前备份: '+backup:'');
   updateActionState();requestPage();
@@ -1298,6 +1369,7 @@ document.getElementById('manageFields').addEventListener('click',openSchemaModal
 document.getElementById('refreshPage').addEventListener('click',requestPage);
 document.getElementById('openDatabaseFile').addEventListener('click',function(){if(!mutationPending)vscode.postMessage({type:'selectDatabaseFile'})});
 document.getElementById('reloadDatabaseSource').addEventListener('click',function(){if(!mutationPending)vscode.postMessage({type:'reloadDatabaseSource'})});
+document.getElementById('renumberIdx').addEventListener('click',renumberIdx);
 document.getElementById('autoBackupSwitch').addEventListener('change',function(){
   autoBackupUpdating=true;
   updateActionState();
@@ -1318,6 +1390,7 @@ document.getElementById('incrementValue').addEventListener('keydown',function(ev
 });
 document.getElementById('contextIncrementCells').addEventListener('click',function(){hideRowContextMenu();openIncrementModal()});
 document.getElementById('contextAddRow').addEventListener('click',function(){hideRowContextMenu();addEmptyRow()});
+document.getElementById('contextInsertRow').addEventListener('click',function(){hideRowContextMenu();insertBlankRow()});
 document.getElementById('contextCopyRow').addEventListener('click',copySelectedRow);
 document.getElementById('contextPasteRow').addEventListener('click',function(){hideRowContextMenu();pasteCopiedRow()});
 document.getElementById('contextDeleteRow').addEventListener('click',function(){hideRowContextMenu();deleteSelectedRow()});

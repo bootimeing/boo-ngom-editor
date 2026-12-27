@@ -46,6 +46,11 @@
         .toolbar h1 { font-size: 14px; font-weight: 600; letter-spacing: .3px; }
         .toolbar-spacer { flex: 1; min-width: 4px; }
         .toolbar .tech-support { display: none; }
+        .frame-toggle { display:inline-flex;align-items:center;gap:6px;flex:none;cursor:pointer;user-select:none;
+            font-size:12px;min-height:32px;padding:0 5px;color:#d6e1ef;white-space:nowrap }
+        .frame-toggle:hover { color:#fff }
+        .frame-toggle input { width:14px;height:14px;cursor:pointer;margin:0;accent-color:#4385ef }
+        .frame-toggle input:focus-visible { outline:2px solid var(--accent);outline-offset:2px }
         .engine-selector { display: flex; align-items: center; gap: 7px; margin-right: 8px; }
         .engine-selector select { background: transparent; border-color: transparent; padding: 5px; color: var(--muted); cursor: pointer; }
         .engine-selector select option { background: var(--panel); color: var(--text); }
@@ -131,6 +136,7 @@
             background-image: radial-gradient(#2c323d .8px, transparent .8px); background-size: 16px 16px; }
         .canvas-wrapper { position: relative; flex-shrink: 0; background: #171b22; border: 1px solid #424b5b; box-shadow: 0 12px 40px #0005; }
         #canvas { display: block; cursor: crosshair; }
+        .canvas-frames {position:absolute;inset:0;pointer-events:none;overflow:hidden}
         #canvasSampler { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 10000;
             display: flex; align-items: center; gap: 9px; padding: 7px 12px; border: 1px solid var(--border); border-radius: 6px;
             background: var(--panel); color: var(--text); box-shadow: 0 3px 12px #0006; pointer-events: none; font-size: 12px; }
@@ -158,6 +164,47 @@
         .canvas-arrange button:hover:enabled { border-color: #6394de; background: #263852; }
         .canvas-arrange button:disabled { opacity: .58; }
         @media (max-width: 1000px) { .canvas-arrange svg { display: none; } }
+        .group-toolbar { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:8px;gap:6px;flex:none;border-bottom:1px solid var(--border);max-height:32vh;overflow:auto }
+        .group-toolbar button,.group-toolbar select { padding:5px 2px; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; min-height:29px }
+        .group-toolbar button:hover,.group-toolbar button[data-group-action="enter"] { background:#263852; border-color:#6394de; color:#deefff }
+        .group-toolbar select,.group-toolbar .group-note,.group-crumbs { grid-column:1/-1 }
+        .group-toolbar select { width:100%;color:var(--text);background:var(--panel);border:1px solid var(--border);border-radius:4px }
+        .group-crumbs { display:flex;gap:5px;flex-wrap:wrap;align-items:center;font-size:12px;overflow-wrap:anywhere;color:#a7dfda }
+        .group-crumbs button { background:transparent;min-height:22px;border:0;color:#b6d5ff;padding:2px }
+        .group-crumbs button:last-child { margin-left:auto }
+        .group-note,.group-skin,.group-slider {color:#adc4dd;font-size:12px;line-height:1.6;overflow-wrap:anywhere;margin:0 0 10px}
+        .group-toolbar .group-note {margin:0}
+        .group-slider input {display:block;width:100%;min-width:0;margin:6px 0;accent-color:#69a4e5}
+        .group-skin {border-block:1px solid var(--border);padding:9px 0;font-size:11px;container-type:inline-size}
+        .group-skin summary {cursor:pointer;color:#d3e6ff;font-size:12px;font-weight:600}
+        .skin-file, .skin-tools {display:flex;gap:5px;align-items:center;margin-top:7px}
+        .skin-file label {display:flex;align-items:center;flex:1;min-width:0;gap:5px}
+        .group-skin :is(input,select,button) {min-width:0;padding:4px 2px;font-size:11px;height:26px;border-radius:4px}
+        .group-skin :is(input,select) {width:100%;background:#12161d;color:var(--text);border:1px solid #40495a;flex:1}
+        .group-skin input {text-align:center;font:12px Consolas,monospace}
+        .group-skin input:focus {border-color:#8fbaff;outline:1px solid #8fbaff}
+        .group-skin input[aria-invalid="true"] {border-color:#faad64}
+        .group-skin button {flex:1;color:#cbd7e6}
+        .group-skin button[aria-pressed="true"] {background:#233e60;border-color:#648ed2;color:#e1efff}
+        .skin-fields {display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:4px 5px;align-items:center;margin-top:8px}
+        .skin-cell {display:grid;grid-template-rows:23px 26px;min-width:0;align-items:center;justify-items:center;background:#10151e;border-radius:5px}
+        .skin-cell canvas,.skin-file canvas {display:block;max-width:100%;image-rendering:pixelated;background:#10151e;border-radius:3px}
+        .skin-file canvas {flex:none}
+        .skin-status {line-height:1.5;color:#aabbd0;margin:7px 0 0;overflow-wrap:anywhere}
+        .skin-status[data-warn] {color:#ffce89}
+        @container (max-width: 205px) {
+            .skin-fields {gap:4px 3px}
+            .skin-file {flex-wrap:wrap}
+            .skin-file label:first-child:nth-last-child(3) {flex-basis:100%}
+            .group-skin input {font-size:11px;padding-inline:0}
+            .skin-fields>span {font-size:10px}
+        }
+        .group-row {padding:7px 5px;gap:4px}
+        .group-row.inside {border-color:#60cbbb}
+        .group-row .group-fold {font-size:15px;padding:0;color:#9dc9ff;background:transparent;border:0;flex:none}
+        .group-row .layer-tools {font-size:11px;color:var(--muted)}
+        .group-row .layer-move {width:20px}
+        @media(max-width:1000px){.group-toolbar button {font-size:11px}.group-row .layer-move{width:17px}}
         .props-content { padding: 14px 12px; flex: 1; min-height: 0; overflow-y: auto; }
         .prop-section { margin-bottom: 20px; }
         .prop-section-title { font-size: 11px; font-weight: 650; color: #c2cbd9; padding-bottom: 9px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
@@ -352,6 +399,9 @@
             <span id="linkedFileName"></span>
             <button class="btn btn-danger" style="padding:2px 6px;font-size:10px;margin-left:4px;" data-action="unlinkFromEditor">✕</button>
         </div>
+        <label class="frame-toggle" title="显示选中外框、容器辅助线和缩放手柄，不影响生成的代码">
+            <input id="showElementFrames" type="checkbox" checked>显示元素框
+        </label>
         <button class="btn" id="toggleCodeBtn" data-action="toggleCodeArea" aria-pressed="false" title="显示或收起代码区"><span class="tool-icon" aria-hidden="true">≡</span>代码</button>
         <button class="btn btn-danger" data-action="requestClearCanvas" title="清空所有画布元素">清空画布</button>
         <div class="tech-support">技术支持QQ：<span>1167746</span></div>
@@ -428,6 +478,9 @@
             <span class="canvas-size-label">画布: <span id="canvasSizeLabel">- × -</span></span>
             <div class="canvas-wrapper" id="canvasWrapper">
                 <canvas id="canvas"></canvas>
+                <svg class="canvas-frames" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+                    <path id="elementFramePath" fill="none" stroke="#86c8ff" stroke-width="1.5"/>
+                </svg>
             </div>
             <!-- 传奇代码区 -->
             <div class="code-area" id="codeArea" style="display:none;">
@@ -460,6 +513,7 @@
                 <span>画布元素</span>
                 <button class="btn-hide-panel" id="btnHidePanel" title="隐藏元素面板" onclick="togglePropsPanel()">◀ 隐藏</button>
             </div>
+            <div id="canvasGroups" class="group-toolbar" role="group" aria-label="容器与容器框架"></div>
             <div class="canvas-arrange" id="canvasArrange" role="group" aria-label="多选元素对齐与分布" hidden>
                 <button type="button" data-action="alignCanvasX" title="将可移动元素的 X 坐标对齐到最小 X">
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 1h1v14H1zM4 3h11v4H4zM4 9h7v4H4z"/></svg>X轴对齐</button>
@@ -735,6 +789,10 @@
                         // 解析代码到画布（跳过重复内容）
                         var linkedDraft = document.getElementById('codeOutput');
                         linkedDraft.value = msg.code;
+                        if (groupSyntax(msg.code)) {
+                            linkedDraft.readOnly=!importGroupSource(msg.code);
+                            break;
+                        }
                         linkedDraft.readOnly = complexCanvasSource(msg.code);
                         if (linkedDraft.readOnly) {
                             _lastCodeSnapshot = msg.code;
@@ -754,7 +812,7 @@
                                 selectedIdx = -1;
                                 selectedIndices = [];
                                 updatePropsPanel();
-                                ctx.clearRect(0, 0, canvasW, canvasH);
+                                redrawCanvasOnly();
                             }
                             showToast('🔗 已联动: ' + (msg.fileName || 'NPC脚本') + ' (无视觉元素)');
                         } else if (msg.code === _lastCodeSnapshot) {
@@ -780,6 +838,10 @@
                     }
                     if (msg.elements) {
                         if (msg.currentEngine && ENGINE_CONFIG[msg.currentEngine]) applyEditorEngine(msg.currentEngine);
+                        if ('groupDoc' in msg) {
+                            groupDoc=msg.groupDoc;
+                            groupScope=msg.groupScope || '';
+                        }
                         deserializeAndApplyElements(msg.elements);
                         if (msg.canvasW && msg.canvasH) {
                             canvasW = msg.canvasW;
@@ -797,6 +859,10 @@
                     break;
                 case 'syncElements':
                     if (msg.elements) {
+                        if ('groupDoc' in msg) {
+                            groupDoc=msg.groupDoc;
+                            groupScope=msg.groupScope || '';
+                        }
                         deserializeAndApplyElements(msg.elements);
                         if (msg.canvasW && msg.canvasH) {
                             canvasW = msg.canvasW;
@@ -1092,6 +1158,11 @@
         };
 
         function applyEditorEngine(engine) {
+            if (currentEngine!==engine && groupMode() && elements.length) {
+                document.getElementById('engineSelect').value=currentEngine;
+                showToast('请先保存并清空当前容器面板，再切换引擎');
+                return false;
+            }
             var changed = currentEngine !== engine;
             currentEngine = engine;
             document.getElementById('engineSelect').value = engine;
@@ -1111,6 +1182,7 @@
         function switchEngine(engine) {
             if (!ENGINE_CONFIG[engine]) return;
             applyEditorEngine(engine);
+            if (engine!==currentEngine) return;
             // 更新代码并持久化
             syncCanvasToCode();
             if (_vscode) {
@@ -1201,6 +1273,32 @@
         }
         var ctx = canvas.getContext('2d');
         var canvasWrapper = document.getElementById('canvasWrapper');
+        var frameToggle=document.getElementById('showElementFrames');
+        function showCanvasFrames() { return frameToggle.checked && !stopCanvasEyedropper; }
+        var framePath=document.getElementById('elementFramePath');
+        // 选中框独立于元素位图，不能覆盖透明像素、干扰文字命中或污染吸管读数。
+        function paintFlatFrames(grouped) {
+            var path='';
+            if (!grouped && showCanvasFrames()) {
+                var resizable=selectedCanvasInput();
+                for (var index of canvasSelection()) {
+                    var item=elements[index];
+                    if (item.visible===false || item===resizable) continue;
+                    var l=Math.max(.75,item.x*zoom-1.5), t=Math.max(.75,item.y*zoom-1.5);
+                    var r=Math.min(canvas.width-.75,(item.x+item.w)*zoom+1.5);
+                    var b=Math.min(canvas.height-.75,(item.y+item.h)*zoom+1.5);
+                    if (r>l && b>t) path+='M'+l+' '+t+'H'+r+'V'+b+'H'+l+'Z';
+                }
+            }
+            if (framePath.getAttribute('d')!==path) framePath.setAttribute('d',path);
+        }
+        frameToggle.addEventListener('change',function() {
+            if (!frameToggle.checked) {
+                stopInputResize();
+                canvas.style.cursor='';
+            }
+            redrawCanvasOnly();
+        });
 
         // 初始化
         function initCanvas(w, h) {
@@ -1213,10 +1311,1462 @@
         function updateCanvasSize() {
             canvasWrapper.style.width = (canvasW * zoom) + 'px';
             canvasWrapper.style.height = (canvasH * zoom) + 'px';
+            framePath.ownerSVGElement.setAttribute('width',canvas.width);
+            framePath.ownerSVGElement.setAttribute('height',canvas.height);
             var label1 = document.getElementById('canvasSizeLabel');
             var label2 = document.getElementById('canvasSizeText');
             if (label1) label1.textContent = canvasW + ' × ' + canvasH;
             if (label2) label2.textContent = canvasW + ' × ' + canvasH;
+        }
+
+        // 容器的 x/y 始终为父级局部坐标。列表排版和预览滚动仅影响下列场景快照。
+        function groupKey(id) { return String(id || '').toUpperCase(); }
+        function isList(el) { return el?.boxType === 'list'; }
+        function groupParent(el) { return !!el && (el.boxType || el.isImgTag || el.isButton || el.isEffect || el.isEquipFrame || el.isItemShow); }
+        function groupById(id) { return id ? elements.find(el => groupKey(el.groupId) === groupKey(id)) : null; }
+        function groupAxis(el) {
+            var p = groupById(el.parentId);
+            return isList(p) && p.listDirection !== 'xy' ? p.listDirection : '';
+        }
+        function groupImage(src) {
+            var image = new Image();
+            image.addEventListener('load', () => requestAnimationFrame(redrawCanvasOnly));
+            setCanvasImageSource(image, src);
+            return image;
+        }
+        function groupPlaceholder(el, label) {
+            var icon = el.isItemShow || el.isEquipFrame;
+            el.w = el.w || (icon ? 42 : 76);
+            el.h = el.h || (icon ? 42 : 24);
+            var c = document.createElement('canvas');
+            c.width = Math.min(512, el.w); c.height = Math.min(256, el.h);
+            var g = c.getContext('2d');
+            g.fillStyle = '#202d3e'; g.fillRect(0,0,c.width,c.height);
+            g.strokeStyle = '#6682a6'; g.strokeRect(.5,.5,c.width-1,c.height-1);
+            g.fillStyle = '#d8e9ff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+            g.font = '12px "Microsoft YaHei"';
+            g.fillText(String(label || '素材').slice(0,12), c.width/2, c.height/2, Math.max(1,c.width-4));
+            el.img = c;
+            return el;
+        }
+        function groupIndex(items) {
+            var ids = new Map(), children = new Map(), positions = new Map();
+            items.forEach(function(el, i) {
+                positions.set(el,i);
+                var id = groupKey(el.groupId), pid = groupKey(el.parentId);
+                if (id) {
+                    if (ids.has(id)) throw Error('重复编号 ' + id + '，请先核对引用');
+                    ids.set(id,el);
+                }
+                if (!children.has(pid)) children.set(pid,[]);
+                children.get(pid).push(el);
+            });
+            function kids(el) { return (el && !el.groupId) ? [] : children.get(groupKey(el?.groupId)) || []; }
+            function parent(el) { return ids.get(groupKey(el?.parentId)); }
+            return {ids, children, positions, kids, parent};
+        }
+        function validateGroups(items, engine) {
+            var tree = groupIndex(items), done = new Set();
+            for (var el of items) {
+                if (![el.x,el.y,el.w,el.h].every(Number.isFinite) || (el.boxType && !validDialogPreviewSize(el.w,el.h)))
+                    throw Error('容器或控件尺寸无效');
+                if (el.parentId && !groupParent(tree.parent(el))) throw Error('找不到有效的父容器 ' + el.parentId);
+                if (el.parentId && (el.isDialogBg || el.isCloseBtn)) throw Error('背景和关闭按钮必须保留在主画布');
+                if (isList(el) && (el.listDirection === 'xy' && engine !== 'gom')) throw Error('该引擎不支持双向列表');
+                var seen = new Set(), p = el;
+                while (p && !done.has(p)) {
+                    if (seen.has(p)) throw Error('容器之间存在循环引用');
+                    seen.add(p);
+                    p = tree.parent(p);
+                }
+                seen.forEach(node => done.add(node));
+                if (isList(el) && engine==='gom' && isList(tree.parent(el)) && el.containerMeta && el.parentId===el.containerMeta.parentId &&
+                    !['X','Y','XY'].includes(el.containerMeta.tag.fields[6]?.trim().toUpperCase()))
+                    throw Error('新 GOM 的嵌套子列表需使用 X、Y 或 XY 方向');
+                if (isList(el) && engine !== 'gom') {
+                    for (var a = tree.parent(el); a; a = tree.parent(a))
+                        if (isList(a)) throw Error('当前引擎暂不支持编辑嵌套列表');
+                }
+            }
+            return tree;
+        }
+        function groupScene() {
+            var tree = groupIndex(elements), frames = new Map(), ranges = new Map(), order = [];
+            function position(items, parent) {
+                var f = frames.get(parent), list = isList(parent);
+                var axis = list && parent.listDirection !== 'xy' ? parent.listDirection : '';
+                var cursor = 0, farX = 0, farY = 0, start = 0;
+                var locals = items.map(function(el,i) {
+                    var x = axis === 'x' ? cursor : el.x, y = axis === 'y' ? cursor : el.y;
+                    if (i === Math.min(items.length-1, parent?.listDefault || 0)) start = cursor;
+                    if (axis) cursor += (axis === 'x' ? el.w : el.h) + (parent.listGap || 0);
+                    farX = Math.max(farX,x+el.w); farY = Math.max(farY,y+el.h);
+                    return {x,y};
+                });
+                var sx = 0, sy = 0, clip = f?.clip;
+                if (list) {
+                    var mx = axis === 'y' ? 0 : Math.max(0, farX-parent.w);
+                    var my = axis === 'x' ? 0 : Math.max(0, farY-parent.h);
+                    sx = Math.max(0, Math.min(mx,parent.scrollX ?? (axis==='x' ? start : 0)));
+                    sy = Math.max(0, Math.min(my,parent.scrollY ?? (axis==='y' ? start : 0)));
+                    ranges.set(parent,{sx,sy,mx,my});
+                    clip = {l:Math.max(clip?.l ?? -Infinity,f.x), t:Math.max(clip?.t ?? -Infinity,f.y),
+                        r:Math.min(clip?.r ?? Infinity,f.x+parent.w), b:Math.min(clip?.b ?? Infinity,f.y+parent.h)};
+                }
+                items.forEach(function(el,i) {
+                    var local = locals[i];
+                    var frame = {x:(f?.x || 0)+local.x-sx, y:(f?.y || 0)+local.y-sy,
+                        ax:(f?.ax || 0)+local.x, ay:(f?.ay || 0)+local.y,
+                        depth:f ? f.depth+1 : 0, visible:el.visible!==false && (!f || f.visible), clip};
+                    frames.set(el,frame);
+                    order.push(el);
+                    if (el.groupId || el.boxType) position(tree.kids(el),el);
+                });
+            }
+            var roots = tree.kids().slice();
+            var bg = elements[findDialogBgIndex()];
+            if (bg && roots.includes(bg)) roots.unshift(roots.splice(roots.indexOf(bg),1)[0]);
+            position(roots,null);
+            return Object.assign(tree,{frames,ranges,order});
+        }
+        function groupContains(el,f,x,y) {
+            var c = f?.clip;
+            return f?.visible && (!c || x>=c.l && x<c.r && y>=c.t && y<c.b) &&
+                x>=f.x && x<=f.x+el.w && y>=f.y && y<=f.y+el.h;
+        }
+        function groupHit(scene,x,y,scope) {
+            for (var i=scene.order.length-1; i>=0; i--) {
+                var el=scene.order[i];
+                if (!groupContains(el, scene.frames.get(el),x,y)) continue;
+                if (scope === undefined) return el;
+                while (el && groupKey(el.parentId)!==groupKey(scope)) el=scene.parent(el);
+                if (el) return el;
+            }
+        }
+        function groupClip(c) {
+            if (!c) return;
+            ctx.beginPath();
+            ctx.rect(c.l,c.t,Math.max(0,c.r-c.l),Math.max(0,c.b-c.t));
+            ctx.clip();
+        }
+        function drawGroupScene() {
+            var scene=groupScene(), selected=new Set(canvasSelection());
+            // 每个容器的滚动条在其全部子项上方，仍受祖先裁剪及同级图层顺序约束。
+            var bars=[];
+            function finishLists(depth) {
+                while (bars.length && scene.frames.get(bars.at(-1)).depth>=depth) {
+                    var list=bars.pop();
+                    drawListSkin(list,scene.frames.get(list),scene.ranges.get(list));
+                }
+            }
+            scene.order.forEach(function(el) {
+                var f=scene.frames.get(el);
+                finishLists(f.depth);
+                if (!f.visible) return;
+                if (isList(el)) bars.push(el);
+                ctx.save();
+                groupClip(f.clip);
+                if (el.boxType) {
+                    if (el.boxType==='layout' && el.boxColor>=0) {
+                        if (groupEngine()==='996pc') {
+                            ctx.fillStyle=getColorCss(el.boxColor); ctx.fillRect(f.x,f.y,el.w,el.h);
+                        } else {
+                            ctx.strokeStyle=getColorCss(el.boxColor); ctx.strokeRect(f.x+.5,f.y+.5,el.w-1,el.h-1);
+                        }
+                    }
+                } else if (canvasImageReady(el.img)) ctx.drawImage(el.img, f.x, f.y, el.w, el.h);
+                ctx.restore();
+            });
+            finishLists(0);
+            if (!showCanvasFrames()) return;
+            scene.order.forEach(function(el) {
+                var f=scene.frames.get(el), active=selected.has(scene.positions.get(el)), inside=el.groupId && el.groupId===groupScope;
+                if (!f.visible || !(active || inside || el.boxType && groupKey(el.parentId)===groupKey(groupScope))) return;
+                ctx.save(); groupClip(f.clip);
+                ctx.strokeStyle = active ? '#86c8ff' : inside ? '#60e3ce' : isList(el) ? '#56cbb8' : '#759dcc';
+                ctx.lineWidth=(active ? 1.8 : 1)/zoom;
+                if (!active) ctx.setLineDash([5/zoom,4/zoom]);
+                ctx.strokeRect(f.x,f.y,el.w,el.h);
+                if (el.boxType && f.y>16/zoom) {
+                    var label=(isList(el)?'容器 ':'框架 ')+el.groupId;
+                    ctx.font=(11/zoom)+'px "Microsoft YaHei"';
+                    ctx.fillStyle=isList(el)?'#14645b':'#235795';
+                    ctx.fillRect(f.x,f.y-16/zoom,ctx.measureText(label).width+10/zoom,16/zoom);
+                    ctx.fillStyle='#fff'; ctx.fillText(label,f.x+5/zoom,f.y-4/zoom);
+                }
+                ctx.restore();
+            });
+            var active=selectedCanvasInput(), pos=scene.frames.get(active);
+            if (pos?.visible) {
+                ctx.save(); groupClip(pos.clip);
+                ctx.translate(pos.x-active.x,pos.y-active.y);
+                drawInputResizeHandles();
+                ctx.restore();
+            }
+        }
+        function scrollGroup(list,range,axis,amount) {
+            var before=range['s'+axis], max=range['m'+axis];
+            var after=Math.max(0,Math.min(max,Math.round(before+amount)));
+            if (before===after) return false;
+            list[axis==='x'?'scrollX':'scrollY']=after;
+            redrawCanvasOnly();
+            refreshScrollFields();
+            persistEditorState();
+            return true;
+        }
+        canvas.addEventListener('wheel',function(e) {
+            if (!groupMode() || e.ctrlKey || isDragging || stopCanvasEyedropper) return;
+            var scene=groupScene(), r=canvas.getBoundingClientRect();
+            var node=groupHit(scene,(e.clientX-r.left)/zoom,(e.clientY-r.top)/zoom);
+            for (;node;node=scene.parent(node)) {
+                var range=scene.ranges.get(node);
+                if (!range) continue;
+                var axis=node.listDirection==='x'||(node.listDirection==='xy'&&(e.shiftKey || Math.abs(e.deltaX)>Math.abs(e.deltaY) || !range.my))?'x':'y';
+                var delta=axis==='x' && e.deltaX ? e.deltaX:e.deltaY;
+                if (scrollGroup(node,range,axis,delta*(e.deltaMode===1?20:e.deltaMode===2?node.h:1)/zoom)) {
+                    e.preventDefault(); break;
+                }
+            }
+        },{passive:false});
+        canvas.addEventListener('dblclick',function(e) {
+            if (!groupMode() || stopCanvasEyedropper) return;
+            var r=canvas.getBoundingClientRect(), scene=groupScene();
+            var x=(e.clientX-r.left)/zoom, y=(e.clientY-r.top)/zoom;
+            var hit=groupHit(scene,x,y,groupScope);
+            if (!hit?.groupId || !groupParent(hit)) return;
+            groupScope=hit.groupId;
+            selectCanvasOnly(scene.positions.get(groupHit(scene,x,y,groupScope)) ?? -1);
+            showGroupSelection();
+        });
+
+        // 结构操作统一维护同级顺序，复制时给整棵子树分配编号。
+        function nextGroupId(items=elements) {
+            var pc=currentEngine==='996pc', used=new Set(items.map(el=>groupKey(el.groupId)));
+            for (var n=pc?2:1;;n++) {
+                var id=pc?String(n):'L'+String(n).padStart(2,'0');
+                if (!used.has(id)) return id;
+            }
+        }
+        function makeBox(type,parent,x,y,w,h) {
+            if (!validDialogPreviewSize(w,h)) throw Error('容器尺寸超出画布可用范围');
+            return {boxType:type,groupId:nextGroupId(),parentId:parent?.groupId||'',
+                x,y,w,h,boxColor:-1,listDirection:'y',listDefault:0,listRemember:false,listGap:0,
+                name:type==='list'?'容器':'容器框架'};
+        }
+        function showGroupSelection() {
+            updatePropsPanel();
+            redrawCanvasOnly();
+            persistEditorState();
+        }
+        function selectGroupItems(items,primary=items[0]) {
+            selectedIndices=items.map(el=>elements.indexOf(el)).filter(i=>i>=0);
+            selectedIdx=elements.indexOf(primary);
+            groupScope=primary?.parentId || '';
+        }
+        function allowGroupChange() {
+            if (hasProtectedCanvasDraft() || _codeToCanvasTimer) {
+                showToast('请先检查代码区，等待可编辑的脚本导入完成。');
+                return false;
+            }
+            if (groupDoc?.locked) {
+                showToast('此片段含脚本变量输出或附带说明，可调整坐标和尺寸。修改结构请先拆出独立控件。');
+                return false;
+            }
+            return true;
+        }
+        function prepareGroupModel() {
+            if (!groupDoc) {
+                var source=document.getElementById('codeOutput').value;
+                if (elements.some(el=>el.canvasTag?.container || el.progressBarContainer || el.effectSyntax?.container || el.equipSource?.tag?.container))
+                    throw Error('控件带有外部父级引用，请连同对应容器一起导入');
+                if (source && !groupSyntax(source)) {
+                    var outside=canvasCodeLines(source).some(line => line.raw ||
+                        !/^(?:\s*|<[^]*>|(?:\[@main\]|#if|#act|#say)|(?:OPENMERCHANTBIGDLG|OPENBIGDIALOGBOX|GetDBItemFieldValue)\s+.*)$/i.test(line.trim()));
+                    if (outside) {
+                        cancelPendingCanvasCode();
+                        protectedFlatSource=source;
+                        groupIssue='保留原脚本逻辑，请仅选择 #SAY 下的独立控件进行分组';
+                        preserveCanvasSource();
+                        throw Error(groupIssue);
+                    }
+                }
+            }
+            if (currentEngine==='996pc') {
+                for (var el of elements) {
+                    var reason=pcGroupingError(el);
+                    if (reason) throw Error(reason);
+                }
+                for (var item of elements) {
+                    if (!item.groupId) item.groupId=item.isDialogBg?'1':nextGroupId();
+                }
+            } else if (elements.some(el=>el.canvasTag?.raw || el.equipSource?.dynamic)) {
+                throw Error('画布含未识别的脚本或动态坐标，请先拆出独立控件');
+            }
+            elements.forEach(preserveLayerImageIndex);
+            if (!groupDoc) groupDoc={engine:currentEngine};
+        }
+        function releaseEmptyGroupModel() {
+            // 普通控件刚完成分组又解散后应能直接切换引擎。含原文模板的面板继续由原引擎保真回写。
+            if (!elements.length || (groupDoc && currentEngine!=='996pc' && !groupDoc.header && !groupDoc.window &&
+                !groupDoc.locked && !elements.some(el=>el.boxType || el.groupId || el.parentId || el.isGroupToken || el.containerMeta))) {
+                groupDoc=null;
+                groupScope='';
+            }
+        }
+        function finishGroupChange(chosen,primary) {
+            validateGroups(elements,currentEngine);
+            if (groupDoc) groupDoc.parts=null;
+            releaseEmptyGroupModel();
+            if (chosen) selectGroupItems(chosen,primary);
+            commitCanvasLayout();
+        }
+        function groupAncestors(el,tree) {
+            var path=[];
+            for (var p=tree.parent(el);p;p=tree.parent(p)) path.unshift(p);
+            return path;
+        }
+        function groupBranch(roots,scene) {
+            var included=new Set(roots);
+            return scene.order.filter(function(el) {
+                if (included.has(scene.parent(el))) included.add(el);
+                return included.has(el);
+            });
+        }
+        function groupPack(chosen,list,tree,parent) {
+            if (list && chosen.some(el=>el.boxType!=='layout')) throw Error('请先把每一行放入容器框架，再选中这些框架新建容器');
+            if (list && currentEngine!=='gom' && parent && [parent,...groupAncestors(parent,tree)].some(isList))
+                throw Error('该引擎暂不开放嵌套列表');
+            if (list && currentEngine!=='gom' && groupBranch(chosen,tree).some(isList)) throw Error('不能放入另一层滚动列表');
+            if (isList(parent) && chosen.length) throw Error('请先进入具体行编辑，列表中的整行可直接复制或调序');
+            var x=0,y=0,w=Math.min(320,parent?.w || canvasW),h=Math.min(list?180:120,parent?.h || canvasH);
+            if (chosen.length) {
+                var pad=list?0:12;
+                x=Math.min(...chosen.map(el=>el.x))-pad;
+                y=Math.min(...chosen.map(el=>el.y))-pad;
+                if (x<0 && x>=-pad) x=0;
+                if (y<0 && y>=-pad) y=0;
+                w=Math.max(...chosen.map(el=>el.x+el.w))-x+pad;
+                h=Math.max(...chosen.map(el=>el.y+el.h))-y+pad;
+                if (list) h=Math.min(h,Math.max(152,chosen[0].h));
+            }
+            prepareGroupModel();
+            var box=makeBox(list?'list':'layout',parent,x,y,w,h);
+            if (list && chosen.length>1) {
+                var gap=chosen[1].y-chosen[0].y-chosen[0].h;
+                if (gap>0 && chosen.every((el,i)=>!i || el.y-chosen[i-1].y-chosen[i-1].h===gap)) box.listGap=gap;
+            }
+            var index=chosen.length?elements.indexOf(chosen[0]):elements.length;
+            elements.splice(index,0,box);
+            chosen.forEach(function(el) {
+                el.parentId=box.groupId;
+                el.x-=x; el.y=list?0:el.y-y;
+            });
+            if (list && chosen.length) {
+                // 行序取画布上的纵向位置。后续用户可以用行序按钮调整。
+                var slots=chosen.map(el=>elements.indexOf(el)).sort((a,b)=>a-b);
+                slots.forEach((idx,i)=>elements[idx]=chosen[i]);
+            }
+            if (!chosen.length && !parent) {
+                box.x=Math.max(0,Math.round((canvasW-w)/2)); box.y=Math.max(0,Math.round((canvasH-h)/2));
+            }
+            finishGroupChange([box]);
+            if (chosen.length) showToast(list?'已按行排列，拖动滚动条预览':'已创建容器框架，双击进入内部，Esc 返回');
+        }
+        function groupAction(action,value) {
+            try {
+                var tree=groupScene(), el=elements[selectedIdx], parent=tree.parent(el);
+                var chosen=canvasSelection().sort((a,b)=>a-b).map(i=>elements[i]);
+                if (action==='exit' || action==='scope') {
+                    var from=groupById(groupScope);
+                    groupScope=action==='exit'?(from?.parentId || ''):(value||'');
+                    selectCanvasOnly(from && groupKey(from.parentId)===groupKey(groupScope)?elements.indexOf(from):-1);
+                    return showGroupSelection();
+                }
+                if (action==='enter' && groupParent(el) && el.groupId) {
+                    groupScope=el.groupId;
+                    selectCanvasOnly(-1);
+                    return showGroupSelection();
+                }
+                if (!allowGroupChange()) return;
+                if (action==='empty' || action==='emptyList') return groupPack([],action==='emptyList',tree,null);
+                if (chosen.some(item=>item.isDialogBg || item.isCloseBtn || tree.parent(item)!==parent)) throw Error('请选择同一层的普通控件，背景和关闭按钮保持在主画布');
+                if (action==='pack' || action==='list') {
+                    if (!chosen.length) parent=groupById(groupScope);
+                    if (action==='list') chosen.sort((a,b)=>a.y-b.y);
+                    return groupPack(chosen,action==='list',tree,parent);
+                }
+                if (action==='row') {
+                    var list=isList(el)?el:groupById(groupScope);
+                    if (!isList(list)) return;
+                    var last=tree.kids(list).at(-1);
+                    var row=makeBox('layout',list,0,0,last?.w || (list.listDirection==='x'?120:list.w),last?.h || (list.listDirection==='x'?list.h:80));
+                    if (list.listDirection==='xy' && last) row.y=last.y+last.h+list.listGap;
+                    elements.push(row);
+                    revealGroupItem(row);
+                    return finishGroupChange([row]);
+                }
+                if (!el) return;
+                if (action==='enter' && groupParent(el)) {
+                    prepareGroupModel();
+                    el.groupId=el.groupId || nextGroupId();
+                    groupScope=el.groupId;
+                    selectCanvasOnly(-1);
+                    return finishGroupChange();
+                }
+                if (action==='duplicate') {
+                    copySelectedElements();
+                    if (clipboard.length) pasteElements();
+                    return;
+                }
+                if (action==='unpack' || action==='remove' || action==='join') {
+                    if (action==='unpack' && (!el.boxType || chosen.length!==1)) return;
+                    var target=action==='unpack'?parent:action==='remove'?tree.parent(parent):groupById(value);
+                    if (action==='join' && (!groupParent(target) || target.isDialogBg)) return;
+                    if (action==='remove' && !parent) return;
+                    var moving=action==='unpack'?tree.kids(el):chosen;
+                    if (isList(target) && moving.some(item=>item.boxType!=='layout')) throw Error('请先进入容器框架，滚动容器里按行添加');
+                    if (target && [target,...groupAncestors(target,tree)].some(item=>moving.includes(item))) throw Error('容器不能移入自身或其子项');
+                    if (target && currentEngine!=='gom' && [target,...groupAncestors(target,tree)].some(isList) && groupBranch(moving,tree).some(isList))
+                        throw Error('当前引擎暂不支持嵌套滚动列表');
+                    var origin=tree.frames.get(target);
+                    moving.forEach(function(item) {
+                        if (target && currentEngine==='996pc' && !item.groupId) item.groupId=nextGroupId();
+                        var f=tree.frames.get(item);
+                        item.x=f.x-(origin?.x||0); item.y=f.y-(origin?.y||0); item.parentId=target?.groupId || '';
+                    });
+                    if (action==='unpack') {
+                        elements.splice(elements.indexOf(el),1);
+                        groupScope=target?.groupId||'';
+                    }
+                    if (action==='join' && target) {
+                        elements=elements.filter(item=>!moving.includes(item)).concat(moving);
+                    }
+                    finishGroupChange(moving);
+                }
+            } catch(error) { showToast(error.message); }
+        }
+        function revealGroupItem(el) {
+            var scene=groupScene();
+            for (var node=el;node;node=scene.parent(node)) {
+                var list=scene.parent(node), range=scene.ranges.get(list);
+                if (!range) continue;
+                var f=scene.frames.get(node), ref=scene.frames.get(list);
+                for (var axis of ['x','y']) {
+                    if (!range['m'+axis]) continue;
+                    var size=axis==='x'?'w':'h', d=f[axis]-ref[axis], prop=axis==='x'?'scrollX':'scrollY';
+                    var diff = d<0 || node[size]>list[size] ? d : Math.max(0,d+node[size]-list[size]);
+                    list[prop]=Math.max(0,Math.min(range['m'+axis],range['s'+axis]+diff));
+                }
+            }
+        }
+        function copyGroupItems() {
+            var scene=groupScene(), roots=canvasSelection().map(i=>elements[i]).filter(el=>!el.isDialogBg && !el.isCloseBtn);
+            if (!roots.length) { clipboard=[]; groupClipboard=null; return; }
+            var all=groupBranch(roots,scene);
+            if (all.some(el=>el.canvasTag?.reservedInput) || groupDoc?.locked) {
+                clipboard=[]; groupClipboard=null;
+                return showToast('此组包含动态关联，已保留原文，无法安全复制。');
+            }
+            groupClipboard={engine:currentEngine,roots:all.map(el=>roots.includes(el)),sourceParent:roots[0].parentId || ''};
+            clipboard=all.map(cloneElement);
+            showToast('已复制 '+all.length+' 个元素，粘贴时自动分配编号');
+        }
+        function pasteGroupItems(pasted) {
+            if (!allowGroupChange()) return;
+            if (groupClipboard && groupClipboard.engine!==currentEngine) return showToast('无法跨引擎粘贴容器');
+            var target=groupById(groupScope);
+            var roots=pasted.filter((el,i)=>!groupClipboard || groupClipboard.roots[i]);
+            if (isList(target) && roots.some(el=>el.boxType!=='layout')) return showToast('请先进入普通行容器后粘贴控件');
+            if (currentEngine!=='gom' && pasted.some(isList) && target && [target,...groupAncestors(target,groupScene())].some(isList))
+                return showToast('该引擎暂不开放嵌套列表');
+            if (currentEngine==='996pc' && pasted.some(el=>!canWritePcGroupTag(el))) return showToast('存在不能转换为新面板的组件');
+            var mapping=new Map(), allocated=elements.slice();
+            for (var el of pasted) {
+                if (el.groupId || currentEngine==='996pc') {
+                    var id=nextGroupId(allocated);
+                    if (el.groupId) mapping.set(groupKey(el.groupId),id);
+                    el.groupId=id; allocated.push(el);
+                }
+                delete el.groupSlot;
+            }
+            for (var el of pasted) {
+                if (roots.includes(el)) {
+                    el.parentId=target?.groupId || '';
+                    if (!isList(target)) { el.x+=10; el.y+=10; }
+                } else el.parentId=mapping.get(groupKey(el.parentId));
+            }
+            try { validateGroups(elements.concat(pasted),currentEngine); }
+            catch (err) { return showToast(err.message); }
+            if (!groupDoc) groupDoc={engine:currentEngine};
+            elements.push(...pasted);
+            revealGroupItem(roots[0]);
+            finishGroupChange(roots);
+            if (pasted.some(el=>el.isEffect || el.isAnim)) startEffectAnimation();
+        }
+        function acceptAddedElement() {
+            var el=elements.at(-1);
+            if (groupMode()) {
+                var parent=groupById(groupScope);
+                if (!allowGroupChange() || (currentEngine==='996pc' && !canWritePcGroupTag(el))) {
+                    elements.pop();
+                    if (currentEngine==='996pc') showToast(pcGroupingError(el) || '请检查当前面板');
+                    return false;
+                }
+                if (isList(parent) && !el.isCloseBtn) {
+                    var row=makeBox('layout',parent,0,0,parent.w,Math.max(64,el.h+16));
+                    elements.splice(elements.length-1,0,row); parent=row;
+                }
+                if (parent && !el.isCloseBtn && !el.isDialogBg) {
+                    el.parentId=parent.groupId;
+                    if (el.isProgressBar) {el.x=0;el.y=0;}
+                    groupScope=parent.groupId;
+                }
+                if (currentEngine==='996pc') el.groupId=el.isDialogBg?'1':nextGroupId();
+                if (groupDoc) groupDoc.parts=null;
+                revealGroupItem(el);
+            }
+            selectCanvasOnly(elements.length-1);
+            return true;
+        }
+
+        // 所有容器命令都留在同一属性面板内，画布上双击深入，Esc 返回。
+        function groupToolbar(indices,scene) {
+            var toolbar=document.getElementById('canvasGroups'), el=elements[selectedIdx], focus=groupById(groupScope);
+            var html='', locks=groupDoc?.locked, single=indices.length===1;
+            function action(id,label,title,value='') {
+                return '<button type="button" data-group-action="'+id+'" data-value="'+propertyValue(value)+'" title="'+propertyValue(title || label)+'">'+propertyValue(label)+'</button>';
+            }
+            if (focus) {
+                html+='<div class="group-crumbs">'+action('scope','主画布','返回主画布');
+                groupAncestors(focus,scene).forEach(el=>{html+='<span>›</span>'+action('scope',el.groupId,el.name,el.groupId);});
+                html+='<span>›</span><b>'+propertyValue(focus.groupId)+'</b>'+action('exit','返回','Esc 返回上一级')+'</div>';
+            }
+            var valid=indices.every(i=>!elements[i].isDialogBg && !elements[i].isCloseBtn && !elements[i].canvasTag?.raw);
+            var target=single && isList(el)?el:!el && isList(focus)?focus:null;
+            var canEnter=single && groupParent(el) && !el.isDialogBg;
+            if (canEnter && (el.groupId || !locks)) html+=action('enter','编辑内部','双击进入，Esc 返回');
+            if (locks) {
+                html+='<div class="group-note">结构保护中 · 可改坐标和属性</div>';
+            } else if (valid) {
+                if (target) html+=action('row','新增一行','添加一个容器框架作为新行');
+                if (!isList(focus) && !target) {
+                    if (indices.every(i=>elements[i].boxType==='layout')) html+=action('list','新建容器','ListView · 按行排列，可设置滚动方向和滚动条素材');
+                    html+=action('pack',el?'放入新框架':'新建容器框架','Layout · 将控件组合到一个可自由定位的框架内');
+                }
+                if (single && el.boxType) {
+                    html+=action('duplicate',isList(focus)?'复制当前行':isList(el)?'复制容器':'复制框架','连同内部控件一起复制并重新编号');
+                    html+=action('unpack',isList(el)?'解散容器':'解散框架','保留所有子控件及其画面位置');
+                }
+                if (el && focus) html+=action('remove',isList(focus)?'移出容器':'移出框架','移到上一级并保留画面位置');
+                if (el && scene) {
+                    var forbidden=new Set(groupBranch(indices.map(i=>elements[i]),scene));
+                    var options=scene.order.filter(p=>p.groupId && groupParent(p) && !p.isDialogBg && p!==focus && !forbidden.has(p) &&
+                        (!isList(p) || indices.every(i=>elements[i].boxType==='layout')));
+                    if (options.length) html+='<select aria-label="放入已有容器" id="groupTarget"><option value="">放入已有容器或框架…</option>'+
+                        options.map(p=>'<option value="'+propertyValue(p.groupId)+'">'+propertyValue(p.groupId+' · '+p.name)+'</option>').join('')+'</select>';
+                }
+            } else if (single && (el.isDialogBg || el.isCloseBtn)) {
+                html+=action('emptyList','新建容器','ListView · 可设置滚动条素材')+action('empty','新建容器框架','Layout · 将控件组合到同一框架');
+            } else html+='<div class="group-note">背景、关闭按钮和脚本占位保留原有归属</div>';
+            if (toolbar.innerHTML!==html) toolbar.innerHTML=html;
+        }
+        // 图号按手册顺序排列。新 GOM 双向列表先写右侧竖条，再追加底部横条。
+        var pcSkinKeys=['Slider','Sdbg','Sdupnimg','Sdupmimg','Sduppimg','Sdnimg','Sdmimg','Sdpimg','Sddwnimg','Sddwmimg','Sddwpimg'];
+        var skinStates=['默认','悬停','按下'];
+        var skinViews=new WeakMap(), skinImages=new WeakMap(), skinRaf=0, pcPreviewPack='';
+        function skinView(el) {
+            if (!skinViews.has(el)) skinViews.set(el,{axis:0, state:0, open:true});
+            var v=skinViews.get(el);
+            if (el.listDirection!=='xy') v.axis=0;
+            return v;
+        }
+        function skinNumbers(el,view) {
+            if (view.draft) return view.draft;
+            if (currentEngine==='996pc') return el.pcSkin || [];
+            return el.listSkin ? splitCanvasFields(el.listSkin) : [];
+        }
+        function skinNumber(s) {
+            return /^\d+$/.test(String(s??'').trim()) && Number.isSafeInteger(Number(s));
+        }
+        function skinReadOnly(el) {
+            if (currentEngine==='996pc') return el.pcSkin?.[0] && !/^[01]$/.test(el.pcSkin[0]);
+            var slots=el.listSkin?splitCanvasFields(el.listSkin):[];
+            return slots.length>(currentEngine==='gom'?22:11) || slots.some(x=>x.trim() && !skinNumber(x));
+        }
+        // 996PC 同一登录器共用 GameUIPack。仅供本次预览，不能给 ListView 拼接 wil 参数。
+        function skinPackOptions() {
+            var names=window._pakMode?assetPackageNames():[];
+            return '<option value="">选择预览包</option>'+names.map(name=>
+                '<option value="'+propertyValue(name)+'"'+(name===pcPreviewPack?' selected':'')+'>'+propertyValue(name)+'</option>').join('');
+        }
+        function skinEditor(el) {
+            var v=skinView(el), pc=currentEngine==='996pc', both=el.listDirection==='xy';
+            var values=skinNumbers(el,v), base=11*v.axis, horizontal=both?v.axis===1:el.listDirection==='x';
+            var locked=skinReadOnly(el);
+            var h='<details class="group-skin" id="scrollSkin"'+(v.open?' open':'')+'><summary>滚动条素材</summary>';
+            if (both) h+='<div class="skin-tools">'+['右侧竖条','底部横条'].map((s,i)=>
+                '<button type="button" data-skin-axis="'+i+'" aria-pressed="'+(i===v.axis)+'">'+s+'</button>').join('')+'</div>';
+            function field(i,name) {
+                var val=values[base+i]??'';
+                return '<input type="text" inputmode="numeric" data-skin-index="'+i+'" aria-label="'+name+'" title="'+name+
+                    (pc?' · '+pcSkinKeys[i]:' · 参数'+(base+i+1))+'" value="'+propertyValue(val)+'" placeholder="—" autocomplete="off"'+
+                    (locked || (pc && el.pcSkin?.[i] && !skinNumber(el.pcSkin[i]))?' readonly':'')+'>';
+            }
+            function swatch(i) {
+                return '<canvas data-skin-swatch="'+i+'" width="34" height="22" aria-hidden="true"></canvas>';
+            }
+            if (pc) {
+                h+='<div class="skin-file"><label>滑块<select data-skin-slider aria-label="启用滚动条"'+(locked?' disabled':'')+'>'+
+                    '<option value="0">关闭</option><option value="1"'+(values[0]==='1'?' selected':'')+'>开启</option></select></label></div>'+
+                    '<div class="skin-file" data-skin-archive'+(!window._pakMode?' style="display:none"':'')+'><label>预览包<select data-skin-pack aria-label="GameUIPack 预览包" title="仅预览，请与登录器 GameUIPack 一致">'+skinPackOptions()+'</select></label></div>';
+            }
+            h+='<div class="skin-file">'+(pc?'':'<label>库号'+field(0,'素材库号')+'</label>')+
+                '<label>底图'+field(1,'滚动条背景图号')+'</label>'+swatch(1)+'</div>';
+            h+='<div class="skin-fields"><span>预览</span>'+skinStates.map((s,i)=>
+                '<button type="button" data-skin-state="'+i+'" aria-pressed="'+(v.state===i)+'" title="在画布预览'+s+'状态">'+s+'</button>').join('');
+            var parts=horizontal?['向左','滑块','向右']:['向上','滑块','向下'];
+            parts.forEach((name,row)=>{
+                h+='<span>'+name+'</span>';
+                skinStates.forEach((label,col)=>{
+                    var i=2+row*3+col;
+                    h+='<label class="skin-cell">'+swatch(i)+field(i,name+(row===1?'':'箭头')+label+'图号')+'</label>';
+                });
+            });
+            h+='</div>';
+            if (!locked && !(pc && el.pcSkin?.some(x=>x && !skinNumber(x)))) h+='<div class="skin-tools">'+(!pc?'<button type="button" data-skin-fill title="用每行默认图补全空着的悬停和按下图号">补齐三态</button>':'')+
+                '<button type="button" data-skin-reset title="清空当前容器的全部自定义滚动条图号，恢复默认素材">'+(both?'清空双轴':'恢复默认')+'</button></div>';
+            return h+'<p class="skin-status" role="status"></p></details>';
+        }
+        function replaceSkinEditor(el) {
+            var section=document.getElementById('scrollSkin');
+            if (section) section.outerHTML=skinEditor(el);
+            refreshSkinEditor();
+        }
+        // 预览允许逐个输入。旧式的有序尾参必须整组完整才能写入，不能用 0 猜补空项。
+        function editSkin(el,values,immediate=true) {
+            var v=skinView(el), pc=currentEngine==='996pc';
+            v.draft=values;
+            if (pc) {
+                if (values.some((x,i)=>x && !skinNumber(x) && x!==el.pcSkin?.[i])) return;
+                el.pcSkin=values;
+            } else {
+                var first=values.slice(0,11), extra=values.slice(11);
+                function full(a) { return a.length===11 && a.every(skinNumber); }
+                if (extra.some(x=>x.trim()) && (!full(first) || !full(extra))) return;
+                if (first.some(x=>x.trim()) && !full(first)) return;
+                el.listSkin=extra.some(x=>x.trim())?values.join(':'):first.some(x=>x.trim())?first.join(':'):'';
+            }
+            delete v.draft;
+            syncCanvasToCode(immediate);
+        }
+        function readSkinFields(el) {
+            var v=skinView(el), numbers=skinNumbers(el,v), result=Array.from({length:Math.max(numbers.length,11*(v.axis+1))},(_,i)=>numbers[i]??'');
+            document.querySelectorAll('#scrollSkin [data-skin-index]').forEach(input=>{
+                var i=v.axis*11+Number(input.dataset.skinIndex);
+                if (result[i]!==input.value) result[i]=input.value.trim();
+            });
+            return result;
+        }
+        var skinProps=document.getElementById('propsContent');
+        skinProps.addEventListener('toggle',function(e) {
+            var el=elements[selectedIdx];
+            if (e.target.id==='scrollSkin' && e.target.isConnected && isList(el)) skinView(el).open=e.target.open;
+        },true);
+        skinProps.addEventListener('input',function(e) {
+            var el=elements[selectedIdx];
+            if (!e.target.matches('input[data-skin-index]') || !isList(el) || e.target.readOnly) return;
+            editSkin(el,readSkinFields(el),false);
+            repaintSkins();
+        });
+        skinProps.addEventListener('change',function(e) {
+            var el=elements[selectedIdx], t=e.target;
+            if (!isList(el) || !t.closest('#scrollSkin')) return;
+            if (t.hasAttribute('data-skin-pack')) pcPreviewPack=t.value;
+            else {
+                var values=readSkinFields(el);
+                if (t.hasAttribute('data-skin-slider')) values[0]=t.value;
+                editSkin(el,values);
+            }
+            repaintSkins();
+        });
+        skinProps.addEventListener('click',function(e) {
+            var el=elements[selectedIdx], t=e.target;
+            if (!isList(el) || !t.matches('#scrollSkin button')) return;
+            var v=skinView(el);
+            if (t.dataset.skinState!==undefined) {
+                v.state=Number(t.dataset.skinState);
+                t.parentElement.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(t===b)));
+            } else {
+                if (t.dataset.skinAxis!==undefined) v.axis=Number(t.dataset.skinAxis);
+                else if (t.hasAttribute('data-skin-reset')) {
+                    var pc=currentEngine==='996pc';
+                    editSkin(el,pc?[el.pcSkin?.[0]||'']:[]);
+                    v.state=0;
+                } else if (t.hasAttribute('data-skin-fill')) {
+                    var values=readSkinFields(el);
+                    for (var i of [2,5,8]) {
+                        var at=11*v.axis+i;
+                        if (!skinNumber(values[at])) continue;
+                        if (!values[at+1]) values[at+1]=values[at];
+                        if (!values[at+2]) values[at+2]=values[at];
+                    }
+                    editSkin(el,values);
+                }
+                replaceSkinEditor(el);
+            }
+            repaintSkins();
+        });
+        // 保留从旧界面粘贴整组图号的快捷方法，双向的两组可一次填入。
+        skinProps.addEventListener('paste',function(e) {
+            var el=elements[selectedIdx];
+            if (currentEngine==='996pc' || !isList(el) || !e.target.matches('input[data-skin-index]') || e.target.readOnly) return;
+            var group=e.clipboardData.getData('text').trim().split(/[:：]/).map(x=>x.trim());
+            if (group.length===1) return;
+            e.preventDefault();
+            if (!(group.length===11 || group.length===22 && el.listDirection==='xy') || !group.every(skinNumber))
+                return showToast('请粘贴含库号的 11 项数字，双向容器可粘贴 22 项');
+            var values=readSkinFields(el);
+            values.splice(group.length===22?0:11*skinView(el).axis,group.length,...group);
+            editSkin(el,values);
+            replaceSkinEditor(el);
+            repaintSkins();
+        });
+
+        function repaintSkins() {
+            if (skinRaf) return;
+            skinRaf=requestAnimationFrame(function() {
+                skinRaf=0;
+                if (!elements.some(isList)) return;
+                refreshSkinEditor();
+                redrawCanvasOnly();
+            });
+        }
+        function resetSkinImages() {
+            skinImages=new WeakMap();
+            var names=window._pakMode?assetPackageNames():[];
+            if (!names.includes(pcPreviewPack)) pcPreviewPack=names.length===1?names[0]:'';
+            var select=document.querySelector('#scrollSkin [data-skin-pack]'), el=elements[selectedIdx];
+            if (select && isList(el)) {
+                select.closest('[data-skin-archive]').style.display=window._pakMode?'':'none';
+                select.innerHTML=skinPackOptions();
+            }
+            repaintSkins();
+        }
+        // 临时位图和交互状态不放入元素，避免草稿和复制的控件携带失效图像。
+        function skinImage(asset) {
+            if (!selectorAssetAvailable(asset)) return null;
+            var hit=skinImages.get(asset);
+            if (hit && hit.url===asset.url) return hit;
+            var img=new Image(), source=folderAssets, stamp=_archiveAssetGeneration;
+            hit={url:asset.url,img,asset,loading:true};
+            skinImages.set(asset,hit);
+            img.onload=img.onerror=function() {
+                if (folderAssets!==source || stamp!==_archiveAssetGeneration || skinImages.get(asset)!==hit) return;
+                hit.loading=false;
+                repaintSkins();
+            };
+            setCanvasImageSource(img,asset.url);
+            return hit;
+        }
+        function skinPart(values,base,index) {
+            var pic=values[base+index];
+            if (!skinNumber(pic)) return null;
+            if (currentEngine!=='996pc') {
+                var will=values[base];
+                return skinNumber(will)?skinImage(findAssetByCode(Number(will),Number(pic))):null;
+            }
+            if (values[0]!=='1') return null;
+            if (!window._pakMode) return skinImage(folderAssets[Number(pic)]);
+            if (!pcPreviewPack) return null;
+            return skinImage(folderAssets[folderAssets._store.find(undefined,Number(pic),pcPreviewPack)]);
+        }
+        function refreshSkinEditor() {
+            var panel=document.getElementById('scrollSkin'), el=elements[selectedIdx];
+            if (!panel || !isList(el)) return;
+            var v=skinView(el), base=v.axis*11, values=skinNumbers(el,v), pc=currentEngine==='996pc';
+            var count=0, missing=0, loading=0, invalid=0;
+            panel.querySelectorAll('[data-skin-index]').forEach(input=>{
+                var i=Number(input.dataset.skinIndex), val=values[base+i]?.trim();
+                var bad=!!val && !skinNumber(val);
+                input.setAttribute('aria-invalid',String(bad));
+                if (bad) invalid++;
+                if (!i) return;
+                var cell=panel.querySelector('[data-skin-swatch="'+i+'"]'), g=cell.getContext('2d');
+                g.clearRect(0,0,cell.width,cell.height);
+                var part=skinPart(values,base,i);
+                cell.title='';
+                if (!val || bad) return;
+                count++;
+                if (part?.loading) {loading++;return;}
+                if (!canvasImageReady(part?.img)) {missing++;cell.title='未加载图号 '+val;return;}
+                var img=part.img, w=img.naturalWidth, h=img.naturalHeight;
+                var scale=Math.min(cell.width/w,cell.height/h,2);
+                var width=Math.max(1,Math.round(w*scale)), height=Math.max(1,Math.round(h*scale));
+                g.imageSmoothingEnabled=scale<1;
+                g.drawImage(img,Math.floor((cell.width-width)/2),Math.floor((cell.height-height)/2),width,height);
+                cell.title=(part.asset.pakName || '素材')+' · '+val+' · '+w+'×'+h;
+            });
+            var note=panel.querySelector('.skin-status'), messages=[];
+            if (skinReadOnly(el)) messages.push('含动态参数或扩展写法，已保留原文');
+            else if (invalid) messages.push(pc && !v.draft?'非数字项按原文保留':'请填写非负整数');
+            if (v.draft) {
+                if (v.axis && !values.slice(0,11).every(skinNumber)) messages.push('请先填完整右侧竖条');
+                else if (!v.axis && values.slice(11).some(x=>x.trim()) && !values.slice(11).every(skinNumber))
+                    messages.push('双向容器的底部横条还没填完整');
+                messages.push('仅预览，填完整后写入代码');
+            }
+            if (pc && values[0]!=='1') messages.push('开启滑块后预览');
+            else if (count) {
+                if (!pc && !skinNumber(values[base])) messages.push('请填写素材库号');
+                else if (!folderAssets.length) messages.push('打开资源包后显示预览');
+                else if (pc && window._pakMode && !pcPreviewPack) messages.push('请选登录器 GameUIPack 对应的预览包');
+                else if (missing) messages.push(missing+' 张缺图，请核对素材包和图号');
+                else if (loading) messages.push('正在加载素材…');
+                else messages.push('已加载 '+count+' 张 · 点击上方三态切换预览');
+            } else if (!v.draft && !invalid) messages.push(pc?'使用客户端默认滑块':'可输入图号或粘贴整组参数');
+            note.toggleAttribute('data-warn',!!(invalid || v.draft || missing && !loading && (!pc || values[0]==='1')));
+            note.textContent=messages.join('。');
+        }
+        function drawListSkin(el,f,range) {
+            var v=skinView(el), selected=elements[selectedIdx]===el;
+            var values=selected?skinNumbers(el,v):skinNumbers(el,{});
+            if (!values.length || currentEngine==='996pc' && values[0]!=='1') return;
+            var state=selected?v.state:0;
+            function paint(horizontal,base) {
+                function image(i) {
+                    var part=skinPart(values,base,i);
+                    return canvasImageReady(part?.img)?part:null;
+                }
+                function control(i) { return (state && image(i+state)) || image(i); }
+                var track=image(1), start=control(2), thumb=control(5), end=control(8);
+                if (!track && !start && !thumb && !end) return;
+                var axis=horizontal?'x':'y', length=horizontal?el.w:el.h, extent=horizontal?el.h:el.w;
+                var max=range['m'+axis], ratio=max?range['s'+axis]/max:0;
+                function size(part) { return part?(horizontal?part.img.naturalWidth:part.img.naturalHeight):0; }
+                var travel=Math.max(0,length-size(start)-size(end)-size(thumb));
+                function draw(part,pos,background) {
+                    if (!part) return;
+                    var w=part.img.naturalWidth, h=part.img.naturalHeight;
+                    if (background) { if (horizontal) w=length; else h=length; }
+                    var x=(horizontal?pos:extent-w)+(Number(part.asset.offsetX)||0);
+                    var y=(horizontal?extent-h:pos)+(Number(part.asset.offsetY)||0);
+                    ctx.drawImage(part.img,f.x+x,f.y+y,w,h);
+                }
+                draw(track,0,true);
+                draw(start,0);
+                draw(end,length-size(end));
+                draw(thumb,size(start)+Math.round(travel*ratio));
+            }
+            ctx.save();
+            groupClip(f.clip);
+            groupClip({l:f.x,t:f.y,r:f.x+el.w,b:f.y+el.h});
+            ctx.imageSmoothingEnabled=false;
+            if (el.listDirection==='xy') paint(true,11);
+            paint(el.listDirection==='x',0);
+            ctx.restore();
+        }
+
+        function groupProperties(el,scene) {
+            var h='', pc=currentEngine==='996pc';
+            function prop(label,key,val,type='number',extra='') {
+                var attr='data-group-field="'+key+'" aria-label="'+label+'"';
+                var input=type==='select'?'<select '+attr+'>'+extra+'</select>':
+                    '<input type="'+type+'" '+attr+' value="'+propertyValue(val)+'" '+extra+'>';
+                return '<div class="prop-row"><label>'+label+'</label>'+input+'</div>';
+            }
+            if (el.boxType) {
+                h+=prop('容器名称','name',el.name,'text','maxlength="48" title="编辑器内的名称，仅保存在草稿中"');
+                if (!groupDoc?.locked && el.groupId && !el.pcAnonymous)
+                    h+=prop('容器编号','groupId',el.groupId,'text','maxlength="64" title="同步修改面板内父子关系。外部脚本引用需单独核对"');
+                else h+='<div class="group-note">编号 '+propertyValue(el.pcAnonymous?'自动分配':el.groupId || '匿名')+' · '+scene.kids(el).length+' 个直接子项</div>';
+                if (isList(el)) {
+                    var options=[['y','竖向'],['x','横向']];
+                    if (currentEngine==='gom') options.push(['xy','双向']);
+                    h+=prop('滚动方向','listDirection','','select',options.map(p=>'<option value="'+p[0]+'"'+(p[0]===el.listDirection?' selected':'')+'>'+p[1]+'</option>').join(''));
+                    if (el.listDirection!=='xy') {
+                        h+=prop('子项间距','listGap',el.listGap);
+                        h+=prop('默认定位','listDefault',el.listDefault+(pc?1:0),'number','min="'+(pc?1:0)+'"');
+                    }
+                    if (currentEngine!=='lingfeng') h+=prop('记住位置','listRemember','','select','<option value="0">关闭</option><option value="1"'+(el.listRemember?' selected':'')+'>开启</option>');
+                    var range=scene.ranges.get(el);
+                    for (var axis of ['x','y']) if (range['m'+axis]) {
+                        h+='<label class="group-slider">预览滚动 '+axis.toUpperCase()+'<input data-group-scroll="'+axis+'" type="range" min="0" max="'+range['m'+axis]+'" value="'+range['s'+axis]+'"></label>';
+                    }
+                    h+=skinEditor(el);
+                    h+='<div class="group-note">滚轮预览，滚动不改坐标。'+(el.listDirection==='xy'?'按 Shift 横向滚动。':'直接子项按行序及间距排列。')+'</div>';
+                } else h+=prop(pc?'填充色':'边框色','boxColor',el.boxColor ?? -1,'number','min="-1" max="255" title="-1 隐藏，0–255 使用色号"');
+            } else if (el.isGroupToken) h+='<div class="group-note">素材占位，保留原脚本参数</div>';
+            if (el.parentId) {
+                var f=scene.frames.get(el), axis=groupAxis(el);
+                h+='<div class="group-note">相对 '+propertyValue(el.parentId)+' · 画布 ('+f.ax+', '+f.ay+')'+(axis?' · '+axis.toUpperCase()+' 由列表排列':'')+'</div>';
+            }
+            return h;
+        }
+        function refreshScrollFields() {
+            var list=elements[selectedIdx];
+            if (!isList(list)) return;
+            var range=groupScene().ranges.get(list);
+            document.querySelectorAll('[data-group-scroll]').forEach(input=>{input.value=range['s'+input.dataset.groupScroll];});
+        }
+        function groupLayerRows(scene,selection,dlgIdx) {
+            var html='';
+            function rows(parent) {
+                var list=isList(parent), kids=scene.kids(parent).filter(el=>!el.isDialogBg);
+                if (!list) kids.reverse();
+                if (!parent && dlgIdx>=0) kids.push(elements[dlgIdx]);
+                kids.forEach(function(el,i) {
+                    var idx=scene.positions.get(el), f=scene.frames.get(el), chosen=selection.has(idx), bg=el.isDialogBg;
+                    var hasChildren=scene.kids(el).length>0, grouped=chosen && selection.size>1;
+                    var name=propertyValue(el.name || '控件'), type=getElementTypeName(el,idx,bg);
+                    var d=list?-1:1;
+                    var tools=bg?'固定底层':groupDoc?.locked?'保留':layerMoveButton(idx,d,i===0 && !grouped,grouped,list)+
+                        layerMoveButton(idx,-d,(i===kids.length-1 || kids[i+1]?.isDialogBg) && !grouped,grouped,list);
+
+                    var fold=hasChildren?'<button class="group-fold" data-group-fold="'+idx+'" title="展开或收起子项" aria-expanded="'+!el.groupFolded+'">'+(el.groupFolded?'▸':'▾')+'</button>':'';
+                    html+='<div class="element-item group-row '+(chosen?'selected ':'')+(el.groupId && el.groupId===groupScope?'inside':'')+'" data-action="selectElement" data-idx="'+idx+'" style="margin-left:'+Math.min(f.depth*9,30)+'px">'+fold+
+                        '<span class="info" title="'+name+'"><b>'+type+(el.groupId?' · '+propertyValue(el.groupId):'')+'</b><span>'+name+'</span></span>'+
+                        '<span class="layer-tools">'+tools+'</span></div>';
+                    if (hasChildren && !el.groupFolded) rows(el);
+                });
+            }
+            rows(null);
+            return html;
+        }
+        document.getElementById('canvasGroups').addEventListener('click',function(e) {
+            var b=e.target.closest('[data-group-action]');
+            if (b) groupAction(b.dataset.groupAction,b.dataset.value);
+        });
+        document.getElementById('propsContent').addEventListener('click',function(e) {
+            var fold=e.target.closest('[data-group-fold]');
+            if (!fold) return;
+            e.stopPropagation();
+            var el=elements[Number(fold.dataset.groupFold)];
+            el.groupFolded=!el.groupFolded;
+            updatePropsPanel(); persistEditorState();
+        });
+        document.addEventListener('input',function(e) {
+            var axis=e.target.dataset.groupScroll;
+            if (!axis) return;
+            var el=elements[selectedIdx];
+            if (!isList(el)) return;
+            var range=groupScene().ranges.get(el);
+            scrollGroup(el,range,axis,Number(e.target.value)-range['s'+axis]);
+        });
+        document.addEventListener('change',function(e) {
+            if (e.target.id==='groupTarget') return groupAction('join',e.target.value);
+            var key=e.target.dataset.groupField, el=elements[selectedIdx];
+            if (!key || !el?.boxType) return;
+            var raw=e.target.value.trim(), n=Number(raw);
+            function invalid(message) { showToast(message); updatePropsPanel(); }
+            if (key==='name') el.name=raw || (isList(el)?'容器':'容器框架');
+            else if (key==='groupId') {
+                if (!allowGroupChange()) return updatePropsPanel();
+                if (raw===el.groupId) return;
+                var validId=currentEngine==='996pc'?/^[1-9]\d*$/.test(raw) && Number.isSafeInteger(Number(raw)) && Number(raw)>=2 :
+                    currentEngine==='gom'?/^[\w.\u3400-\u9fff-]+$/.test(raw):/^[\w.-]+$/.test(raw);
+                if (!validId) return invalid(currentEngine==='996pc'?'996PC 容器编号从 2 开始':'请填不带 # 的容器编号');
+                if (groupById(raw) && groupById(raw)!==el) return invalid('该编号已被占用');
+                elements.forEach(child=>{if (groupKey(child.parentId)===groupKey(el.groupId)) child.parentId=raw;});
+                if (groupScope===el.groupId) groupScope=raw;
+                el.groupId=raw;
+                showToast('已更新面板内的父子编号，请核对外部脚本引用。');
+            }
+            else if (key==='listDirection') {
+                if (raw==='xy' && el.listDirection!=='xy') {
+                    var scene=groupScene(), origin=scene.frames.get(el);
+                    scene.kids(el).forEach(child=>{
+                        var pos=scene.frames.get(child);
+                        child.x=pos.ax-origin.ax; child.y=pos.ay-origin.ay;
+                    });
+                }
+                el.listDirection=raw;
+            }
+            else if (key==='listRemember') el.listRemember=raw==='1';
+            else {
+                if (!raw || !Number.isSafeInteger(n) || Math.abs(n)>1000000) return invalid('请输入有效整数');
+                if (key==='listDefault') {
+                    n-=currentEngine==='996pc'?1:0;
+                    if (n<0) return invalid('默认定位序号过小');
+                }
+                if (key==='boxColor' && (n< -1 || n>255)) return invalid('请填 -1 隐藏或使用 0–255 色号');
+                if (['listDefault','listGap','boxColor'].includes(key)) el[key]=n;
+            }
+            if (['listGap','listDefault','listDirection'].includes(key)) {delete el.scrollX;delete el.scrollY;}
+            commitCanvasLayout();
+        });
+
+        // 容器槽和控件参数分开解析。旧控件解析器只接收去掉父子槽的单条语句。
+        function readLegacyGroupTag(line, queries) {
+            var head = /^<(&?)([a-z0-9]+):/i.exec(line);
+            if (!head || !line.endsWith('>')) throw Error('容器控件格式不完整');
+            var cmd = head[2], kind = cmd.toLowerCase(), body = line.slice(head[0].length, -1);
+            var parts = splitCanvasFields(body), slot = parts[0].trim(), parentId = '', groupId = '';
+            var pair = /^(?:#([\w$.\u3400-\u9fff-]+))?\s*~\s*(?:#?([\w$.\u3400-\u9fff-]+))?$/.exec(slot);
+            // 翎风及新 GOM 手册中的 Text:#B1:第0页:X:Y 简写。三参数文字的正文也可能以 # 开头。
+            var shortParent = /^#[\w$.\u3400-\u9fff-]+$/.test(slot) && (kind !== 'text' || parts.length >= 4);
+            if (pair && (pair[1] || pair[2]) || shortParent) {
+                parentId = pair ? pair[1] || '' : slot.slice(1);
+                groupId = pair ? pair[2] || '' : '';
+                slot = parts[0];
+                body = body.slice(slot.length + 1);
+            } else {
+                if (/^(?:~#|#.*~)/.test(slot)) throw Error('容器编号含表达式或格式不明确，已保留原稿');
+                slot = '';
+            }
+            var plain = head[0] + body + '>', tag = parseCanvasTag(plain, cmd);
+            if (!tag || tag.container) throw Error(cmd + ' 的父子编号不明确');
+            var f = tag.fields, el, item;
+            var meta = { cmd:cmd, slot:slot, parentId:parentId, groupId:groupId, tag:tag };
+            function integer(index, fallback) {
+                var v = f[index]?.trim();
+                if (!v && fallback !== undefined) return fallback;
+                if (!/^[+-]?\d+$/.test(v) || !Number.isSafeInteger(Number(v))) {
+                    throw Error(cmd + ' 的第 ' + (index + 1) + ' 项为动态值或缺失，已保留原稿');
+                }
+                return Number(v);
+            }
+            if (kind === 'layout' || kind === 'listview') {
+                var list = kind === 'listview';
+                el = { boxType:list ? 'list' : 'layout', name:list ? '容器' : '容器框架',
+                    x:integer(0), y:integer(1), w:integer(2), h:integer(3) };
+                if (!validDialogPreviewSize(el.w, el.h)) throw Error('容器宽高超出可预览范围');
+                if (!list) el.boxColor = integer(4, -1);
+                else {
+                    var direction = f[6]?.trim().toUpperCase() || '0';
+                    var allowed = currentEngine === 'gom' ? ['0','1','2','3','X','Y','XY'] : ['0','1'];
+                    if (!allowed.includes(direction)) throw Error('当前引擎不支持此列表方向');
+                    el.listDirection = direction === 'XY' ? 'xy' : ['X','1'].includes(direction) ? 'x' : 'y';
+                    el.listGap = integer(4, 0);
+                    el.listDefault = integer(5, 0);
+                    el.listRemember = currentEngine === 'gom' && integer(7, 0) === 1;
+                    el.listSkin = f.slice(10).join(':');
+                    meta.direction = el.listDirection;
+                    meta.remember = el.listRemember;
+                }
+            } else if (kind === 'countdown') {
+                var seconds = integer(0), color = integer(2);
+                var time = [Math.floor(seconds / 3600), Math.floor(seconds % 3600 / 60), seconds % 60]
+                    .map(n => String(n).padStart(2, '0')).join(':');
+                var timer = renderTextToCanvas(time, color);
+                el = { isCountdown:true, name:'倒计时: ' + time, img:timer.canvas, w:timer.width, h:timer.height,
+                    x:integer(3)-4, y:integer(4)-4, countdownSeconds:seconds, countdownColor:color };
+            } else {
+                if (kind === 'imgex') item = parseCanvasButton(plain);
+                if (!item && (kind === 'img' || kind === 'imgex')) item = parseCanvasImage(plain);
+                if (kind === 'text') item = parseCanvasText(plain);
+                if (kind === 'inputtext' || kind === 'inputnum') item = parseCanvasInput(plain);
+                if (kind === 'progressbar') item = parseCanvasProgress(plain);
+                if (kind === 'playimg' || kind === 'playimgex') item = parseCanvasEffect(plain);
+                if (kind === 'itemshow') item = parseCanvasEquipment(plain, queries || new Map());
+                if (item && !item.data.canvasTag?.raw && !item.data.equipSource?.dynamic) {
+                    el = item.data;
+                    if (kind === 'text' && parentId) {
+                        var bias = tag.relative ? 0 : 4;
+                        if (el.x + bias === 0 && el.y + bias === 0) throw Error('容器内 0:0 文字使用流式排版，请在源码中编辑');
+                    }
+                    if (el.isEquipFrame) {
+                        el.isItemShow = true;
+                        var label = tag.script.match(/^[^(]+\(([^,)，]+)/)?.[1] || el.equipItemName;
+                        el.name = '物品 · ' + String(label).replace(/[<>"'&]/g, '');
+                        el.w = el.h = 42;
+                    }
+                    if (!Number.isSafeInteger(el.x) || !Number.isSafeInteger(el.y)) throw Error(cmd + ' 坐标无效');
+                    loadLegacyGroupImage(item);
+                    // 对比当前生成器的初始结果，只写回用户确实修改的字段。坐标补零及缺省参数不能污染原稿。
+                    meta.seed = groupPlainTag(el);
+                    meta.xy = el.isText ? f.length - 2 - el.canvasTag.extra.length : el.isButton ? 4 :
+                        el.isEffect ? el.effectSyntax.xy : el.isProgressBar ? 0 : el.isImgTag || el.isEquipFrame ? 2 : 1;
+                } else if (['img','imgex','playimg','playimgex','progressbar'].includes(kind)) {
+                    // 图片资源为动态表达式时，仍可保留资源、提示、触发等参数并安全编辑直接数值坐标。
+                    var xy = kind === 'img' ? 2 : kind === 'imgex' ? (f.length >= 6 ? 4 : 2) :
+                        kind === 'progressbar' ? 0 : kind === 'playimgex' && currentEngine === 'lingfeng' ? 5 : 4;
+                    el = { isGroupToken:true, name:'动态素材 · ' + cmd, x:integer(xy), y:integer(xy+1) };
+                    meta.xy = xy;
+                    groupPlaceholder(el, cmd);
+                } else if (kind === 'text') {
+                    throw Error('文字坐标缺失、动态或使用流式排版，请在源码中编辑');
+                } else throw Error('暂不能安全编辑 ' + cmd + '，已保留原稿');
+            }
+            el.groupId = groupId;
+            el.parentId = parentId;
+            el.containerMeta = meta;
+            return el;
+        }
+
+        function loadLegacyGroupImage(item) {
+            var el = item.data;
+            if (el.isText || el.isInputText || el.isInputNum) {
+                el.img = groupImage(item.src);
+                return;
+            }
+            var itemLabel = el.isEquipFrame ? el.name.slice(5, 9) : el.name;
+            groupPlaceholder(el, itemLabel);
+            if (el.isEquipFrame && !quickImports.equipFrame?.url) return;
+            var initial = el.img, width = el.w, height = el.h, sync = true;
+            function loaded(result) {
+                // 异步素材仅补位图及原始尺寸，不能覆盖迟到前完成的拖动、改号或其他素材替换。
+                if (initial !== el.img || !sync && !elements.includes(el)) return;
+                for (var key of ['img', 'buttonImgs', 'buttonState', 'effectFrames', 'effectCurrentFrame',
+                    'effectLastTime', 'originalW', 'originalH', 'progressBarMissing']) {
+                    if (result[key] !== undefined) el[key] = result[key];
+                }
+                if (el.w === width && el.h === height) { el.w = result.w; el.h = result.h; }
+                if (!sync) {
+                    if (el.isEffect) startEffectAnimation();
+                    redrawCanvasOnly();
+                    persistEditorState();
+                }
+            }
+            if (el.isButton) loadCanvasButton(item, loaded);
+            else if (el.isEffect) {
+                var start = el.effectStartIdx, count = el.effectFrameCount;
+                loadCanvasEffect(item, function(result) {
+                    if (el.effectStartIdx === start && el.effectFrameCount === count) loaded(result);
+                });
+            } else if (el.isProgressBar) loadCanvasProgress(el, loaded);
+            else {
+                var img = groupImage(item.src);
+                function ready() {
+                    var w = img.naturalWidth, h = img.naturalHeight;
+                    if (validDialogPreviewSize(w, h)) loaded({ img:img, w:w, h:h, originalW:w, originalH:h });
+                }
+                if (img.complete) ready();
+                else img.addEventListener('load', ready, {once:true});
+            }
+            sync = false;
+        }
+
+        function writeLegacyGroupTag(el, plain) {
+            var meta = el.containerMeta;
+            var parent = el.parentId || '', id = el.groupId || '';
+            var slot = parent || id ? (parent ? '#' + parent : '') + '~' + (id ? '#' + id : '') : '';
+            if (meta && meta.parentId === parent && meta.groupId === id) slot = meta.slot;
+            var x = Math.round(el.x), y = Math.round(el.y);
+            var f = meta?.tag.fields.slice() || [];
+            // 保留源码的前导零、显式正号与未更改的空位。
+            function number(i, value, fallback) {
+                if (Number(f[i]?.trim() || fallback) === value) return;
+                var old = f[i]?.trim() || '';
+                var digits = old.replace(/^[+-]/, '');
+                var prefix = value < 0 ? '-' : old.startsWith('+') ? '+' : '';
+                f[i] = prefix + String(Math.abs(value)).padStart(/^0\d/.test(digits) ? digits.length : 0, '0');
+            }
+            var cmd = meta?.cmd;
+            var tag = Object.assign({}, meta?.tag, {container:slot});
+            if (el.boxType) {
+                number(0, x); number(1, y); number(2, Math.round(el.w)); number(3, Math.round(el.h));
+                if (el.boxType === 'layout') {
+                    number(4, el.boxColor ?? -1, -1);
+                    return formatCanvasTag(cmd || 'Layout', f, tag);
+                }
+                var gom = currentEngine === 'gom', axis = el.listDirection || 'y';
+                number(4, el.listGap ?? 0, meta ? 0 : undefined);
+                number(5, el.listDefault ?? 0, meta ? 0 : undefined);
+                if (meta?.direction !== axis || gom && parent && parent !== meta?.parentId) {
+                    f[6] = gom ? axis.toUpperCase() : axis === 'x' ? '1' : '0';
+                }
+                if (gom && meta?.remember !== !!el.listRemember) f[7] = el.listRemember ? '1' : '0';
+                var skin = el.listSkin || '';
+                if (skin !== f.slice(10).join(':')) {
+                    f.length = Math.min(f.length, 10);
+                    if (skin) {
+                        while (f.length < 10) f.push('0');
+                        f.push(skin);
+                    }
+                }
+                // 新扩展被省略的可选参数时才补齐中间空槽。
+                for (var i = 4; i < f.length; i++) if (f[i] === undefined) f[i] = '0';
+                return formatCanvasTag(cmd || 'ListView', f, tag);
+            }
+            if (meta && el.isCountdown) {
+                number(0, el.countdownSeconds); number(2, el.countdownColor);
+                number(3, x+4); number(4, y+4);
+                return formatCanvasTag(cmd, f, tag);
+            }
+            if (meta && el.isGroupToken) {
+                number(meta.xy, x); number(meta.xy+1, y);
+                return formatCanvasTag(cmd, f, tag);
+            }
+            if (!meta) {
+                // 旧版草稿可能已在控件自身保留了容器前缀。
+                var old = el.canvasTag?.container || el.progressBarContainer || el.effectSyntax?.container ||
+                    el.equipSource?.tag?.container;
+                return plain.replace(/^(<&?[a-z0-9]+:)(.*)$/i, function(_, start, body) {
+                    if (old && body.startsWith(old + ':')) body = body.slice(old.length + 1);
+                    return start + (slot ? slot + ':' : '') + body;
+                });
+            }
+            if (plain === meta.seed) return formatCanvasTag(cmd, f, tag);
+            var before = parseCanvasTag(meta.seed, cmd), after = parseCanvasTag(plain, cmd);
+            if (!before || !after) throw Error('无法核对 ' + cmd + ' 控件参数，已保留原稿');
+            // 文本的分隔符数量或提交字段可能变化，控件编辑器已生成完整的新结构。
+            if (before.fields.length !== after.fields.length) {
+                return formatCanvasTag(cmd, after.fields, Object.assign({}, after, {container:slot}));
+            }
+            after.fields.forEach(function(value, i) {
+                if (value === before.fields[i]) return;
+                if (i >= f.length) f.push(...after.fields.slice(f.length, i));
+                var coord = i === meta.xy || i === meta.xy+1;
+                var numeric = coord && /^([+-]?\d+)(\{.*\})?$/.exec(value);
+                if (numeric && numeric[2] === /^([+-]?\d+)(\{.*\})?$/.exec(before.fields[i])?.[2]) {
+                    var suffix = f[i].match(/\{.*\}$/)?.[0] || '';
+                    if (suffix) f[i] = f[i].slice(0, -suffix.length);
+                    number(i, Number(numeric[1]));
+                    f[i] += suffix;
+                } else f[i] = value;
+            });
+            for (var key of ['hasTip','tip','script','trigger']) {
+                if (before[key] !== after[key]) tag[key] = after[key];
+            }
+            return formatCanvasTag(cmd, f, tag);
+        }
+
+        // 996PC 新 NPC 面板使用文件名和具名参数。id 与 inputid 各自独立，children 决定列表的排列顺序。
+        function pcArchiveName(name) {
+            return String(name || '').trim().split(/[\\/]/).pop().replace(/\.(?:wil|wzl|jpk|pak)$/i, '');
+        }
+
+        function pcControlWil(el) {
+            var id = el.assetIdx ?? el.buttonImages?.[0] ?? el.effectStartIdx;
+            if (el.pcWil || el.effectPakName) return pcArchiveName(el.pcWil || el.effectPakName);
+            return el.willIdx != null && id != null ? pcArchiveName(findAssetByCode(el.willIdx, id)?.pakName) : '';
+        }
+
+        function pcGroupingError(el) {
+            if (el.containerMeta?.pc || el.boxType) return '';
+            if (el.canvasTag?.raw || el.canvasTag?.relative || el.canvasTag?.container ||
+                el.canvasTag?.style || el.buttonTitle || el.isText && (el.textBold || el.textFont && el.textFont !== '宋体') || el.effectSyntax?.fields?.length > 6 ||
+                el.canvasTag?.extra?.length > 1 || el.canvasTag?.trigger === '#') {
+                return '旧式控件带有新面板不能直接转换的参数，请保留原稿。';
+            }
+            if (el.isImgTag || el.isButton || el.isEffect) {
+                if (!pcControlWil(el)) return '996PC 新面板使用素材库文件名，请从已打开的 JPK、WIL 或 WZL 库添加素材。';
+            } else if (!(el.isText || el.isCountdown || el.isInputText || el.isInputNum)) {
+                return '此控件暂不能转换为 996PC 新面板写法。';
+            }
+            return '';
+        }
+
+        function canWritePcGroupTag(el) {
+            return !pcGroupingError(el);
+        }
+
+        function pcGroupFields(el, children) {
+            var out = {
+                id:el.groupId || '', children:children.length ? '{' + children.join(',') + '}' : '',
+                x:Math.round(el.x), y:Math.round(el.y)
+            };
+            if (el.boxType || el.isInputText || el.isInputNum || el.isImgTag || el.isButton) {
+                if (el.w) out.width = Math.round(el.w);
+                if (el.h) out.height = Math.round(el.h);
+            }
+            if (el.boxType === 'list') {
+                out.direction = el.listDirection === 'x' ? 2 : 1;
+                out.margin = el.listGap || 0;
+                out.default = (el.listDefault || 0) + 1;
+                out.reload = el.listRemember ? 0 : 1;
+                if (el.pcSkin) pcSkinKeys.forEach((key,i)=>{out[key]=el.pcSkin[i]??'';});
+            } else if (el.boxType === 'layout') {
+                out.color = el.boxColor >= 0 ? el.boxColor : '';
+            } else if (el.isText) {
+                out.text = el.textContent;
+                out.color = effectiveTextColor(el.textColor);
+                out.size = el.textSize || 12;
+            } else if (el.isInputText || el.isInputNum) {
+                out.inputid = el.inputId;
+                out.type = el.pcInputType ?? (el.isInputNum ? 1 : 0);
+                out.place = el.inputPlaceholder;
+                out.placecolor = el.inputPlaceholderColor;
+                out.errortips = el.inputErrorMsg;
+                out.color = el.inputTextColor;
+                out.bgtype = el.inputBgColor === -1 ? 0 : 1;
+                // 数字范围与输入字符数含义不同，不能将 999999 导成 maxcount。
+                if (el.isInputText) {
+                    out.mincount = el.inputMinLen;
+                    out.maxcount = el.inputMaxLen;
+                }
+            } else if (el.isCountdown) {
+                out.time = el.countdownSeconds;
+                out.color = el.countdownColor;
+                out.count = 1;
+            } else if (el.isImgTag || el.isButton || el.isEffect) {
+                out.wil = el.containerMeta?.pc ? el.pcWil : pcControlWil(el);
+                if (el.isButton) {
+                    [out.pcnimg, out.pcmimg, out.pcpimg] = el.buttonImages;
+                } else if (el.isEffect) {
+                    out.start = el.effectStartIdx;
+                    out.num = el.effectFrameCount;
+                    out.gap = el.effectSpeed;
+                } else {
+                    out.pcimg = el.assetIdx;
+                    if (el.isDialogBg) Object.assign(out, {
+                        bg:1, move:el.pcWindow?.allowMove ?? dialogConfig.allowMove, show:el.pcWindow?.position ?? dialogConfig.position, reset:1, esc:1
+                    });
+                }
+            }
+            if (el.isButton || el.isImgTag || el.isText || el.isEffect) {
+                out.submitInput = el.isButton ? el.buttonSendId : el.canvasTag?.extra?.[0];
+                out.tips = el.isText ? el.canvasTag?.textTip?.slice(1) : el.canvasTag?.tip;
+                var script = el.textScript ?? el.buttonScript ?? el.canvasTag?.script ?? el.effectSyntax?.script;
+                out.link = script ? (el.canvasTag?.trigger === '#' ? '#' : '@') + script.replace(/^\/?[@#]/, '') : '';
+            }
+            for (var key of Object.keys(out)) out[key] = String(out[key] ?? '');
+            return out;
+        }
+
+        function readPcGroupTag(line) {
+            var match = /^<\s*(Layout|ListView|Img|Button|Text|Input|Effect|ItemShow|EquipShow|COUNTDOWN)\s*\|([^\r\n]*)>$/i.exec(line);
+            if (!match) throw Error('暂不支持此 996PC 控件，保留原稿。');
+            var type = match[1].toLowerCase(), parts = canvasParts(line.slice(1, -1), '|');
+            var args = Object.create(null);
+            for (var field of parts.slice(1)) {
+                if (!field.trim()) continue;
+                var pair = /^\s*(\w+)\s*=(.*)$/.exec(field);
+                if (!pair || pair[1].toLowerCase() in args) throw Error('996PC 面板含重复或不完整的参数。');
+                args[pair[1].toLowerCase()] = pair[2].trim();
+            }
+            function number(key, fallback) {
+                var value = args[key];
+                if (value == null) return fallback;
+                if (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+                    throw Error('996PC 参数 ' + key + ' 使用动态值，已保留原稿。');
+                }
+                return Number(value);
+            }
+            if (number('a', 0) !== 0 || Object.keys(args).some(key => /^(?:percent|pencent|ax$|ay$)/.test(key))) {
+                throw Error('996PC 百分比或锚点定位需保留原稿。');
+            }
+            var id = args.id || '', ids = args.children ?? '{}';
+            if ((id && !/^[\w.-]+$/.test(id)) || !/^\{\s*(?:[\w.-]+\s*(?:,\s*[\w.-]+\s*)*)?\}$/.test(ids)) {
+                throw Error('996PC 面板含动态 ID 或无法解析的 children。');
+            }
+            var children = ids.slice(1,-1).split(',').map(v => v.trim()).filter(Boolean);
+            if (new Set(children).size !== children.length) throw Error('同一个 children 列表中存在重复的控件编号。');
+            var el = { groupId:id, parentId:'', pcChildren:children, x:number('x',0), y:number('y',0),
+                w:number('width',0), h:number('height',0), name:match[1], pcWil:args.wil || '',
+                containerMeta:{pc:true, parts:parts} };
+            if (!validDialogPreviewSize(el.w || 1, el.h || 1)) throw Error('996PC 面板尺寸超出画布预览范围。');
+            var action = (args.link || '').replace(/^[@#]/, '');
+            var tag = {trigger:args.link?.startsWith('#') ? '#' : '@', tip:args.tips || '',
+                extra:args.submitinput ? [args.submitinput] : []};
+            if (type === 'layout' || type === 'listview') {
+                var list = type === 'listview';
+                el.boxType = list ? 'list' : 'layout';
+                el.name = list ? '容器' : '容器框架';
+                el.w ||= 240; el.h ||= 120;
+                el.boxColor = list ? -1 : number('color', -1);
+                if (list) {
+                    var direction = number('direction', 1);
+                    if (direction !== 1 && direction !== 2) throw Error('996PC 列表方向应为 1 竖向或 2 横向。');
+                    el.listDirection = direction === 2 ? 'x' : 'y';
+                    el.listGap = number('margin', 0);
+                    el.listDefault = Math.max(0, number('default', 1) - 1);
+                    el.listRemember = number('reload', 1) === 0;
+                    el.pcSkin=pcSkinKeys.map(key=>args[key.toLowerCase()]??'');
+                }
+            } else if (type === 'text' || type === 'countdown') {
+                var size = Math.max(1, Math.min(256, number('size',12)));
+                var color = textColorCode((args.color || '').replace(/^\{/, '').split(',')[0]);
+                var label = type === 'text' ? args.text || '' : String(number('time',0)) + ' 秒';
+                var result = renderTextToCanvas(label, color, action, '宋体', size);
+                el.img = result.canvas; el.w ||= result.width; el.h ||= result.height;
+                if (type === 'text') {
+                    tag.textTip = args.tips ? '|' + args.tips : '';
+                    Object.assign(el, {name:'文字: ' + label, isText:true, textContent:label, textScript:action,
+                        textSize:size, textFont:'宋体', textColor:color, canvasTag:tag});
+                } else {
+                    Object.assign(el, {name:'倒计时', isCountdown:true, countdownSeconds:number('time',0), countdownColor:color});
+                }
+            } else if (type === 'input') {
+                var inputType = number('type',0), numeric = inputType === 1 || inputType === 3;
+                var inputId = number('inputid',0);
+                if (inputType < 0 || inputType > 3 || inputId < 1 || inputId > 9) throw Error('996PC 输入框编号或类型无效。');
+                el.w ||= 120; el.h ||= 30;
+                Object.assign(el, {name:numeric ? '数字框' : '文本框', pcInputType:inputType,
+                    isInputText:!numeric, isInputNum:numeric, inputId:inputId, inputWidth:el.w, inputHeight:el.h,
+                    inputBgColor:number('bgtype',1) ? 0 : -1, inputBorderColor:-1, inputTextColor:textColorCode(args.color),
+                    inputPlaceholder:args.place || '', inputPlaceholderColor:textColorCode(args.placecolor,128),
+                    inputMinLen:number('mincount',0), inputMaxLen:number('maxcount',20), inputErrorMsg:args.errortips || ''});
+                refreshInputCanvas(el);
+            } else if (type === 'itemshow' || type === 'equipshow') {
+                el.isGroupToken = true;
+                el.name = type === 'itemshow' ? '物品框' : '装备框';
+                el.w ||= 42; el.h ||= 42;
+                groupPlaceholder(el, el.name);
+            } else {
+                var index = number(type === 'button' ? 'pcnimg' : type === 'effect' ? 'start' : 'pcimg', 0);
+                var library = pcArchiveName(el.pcWil).toLowerCase();
+                var pak = assetPackageNames().find(p => pcArchiveName(p).toLowerCase() === library);
+                var at = pak ? folderAssets._store.find(undefined, index, pak) : -1;
+                var asset = folderAssets[at];
+                el.willIdx = asset?.willIdx;
+                el.canvasTag = tag;
+                el.w ||= asset?.width || 48; el.h ||= asset?.height || 32;
+                if (type === 'button') {
+                    Object.assign(el, {name:'按钮 ' + index, isButton:true, buttonScript:action,
+                        buttonImages:[index, number('pcmimg',index), number('pcpimg',index)],
+                        buttonSendId:args.submitinput || '', buttonState:'default'});
+                } else if (type === 'effect') {
+                    tag.script = action;
+                    Object.assign(el, {name:'特效 ' + index, isEffect:true, effectStartIdx:index,
+                        effectFrameCount:number('num',1), effectSpeed:number('gap',100), effectPakName:pak});
+                } else {
+                    tag.script = action;
+                    Object.assign(el, {name:'图片 ' + index, isImgTag:true, assetIdx:index,
+                        isDialogBg:number('bg',0) === 1, originalW:el.w, originalH:el.h});
+                    if (el.isDialogBg) {
+                        if (el.x || el.y) throw Error('请在脚本中调整非零原点的 996PC 背景。');
+                        el.pcWindow = {allowMove:number('move',1), position:number('show',4)};
+                    }
+                }
+                if (selectorAssetAvailable(asset)) {
+                    el.img = groupImage(asset.url);
+                    if (el.isButton) {
+                        var frame = n => folderAssets[folderAssets._store.find(undefined, n, pak)]?.url;
+                        el.buttonImgs = {default:el.img, hover:groupImage(frame(el.buttonImages[1]) || asset.url),
+                            click:groupImage(frame(el.buttonImages[2]) || asset.url)};
+                    } else if (el.isEffect) {
+                        var count = el.effectFrameCount;
+                        loadCanvasEffectFrames(at, count, function(frames) {
+                            if (!frames || !elements.includes(el) || el.effectStartIdx !== index || el.effectFrameCount !== count) return;
+                            Object.assign(el, canvasEffectElement(el, frames));
+                            startEffectAnimation();
+                        });
+                    }
+                } else groupPlaceholder(el, el.name);
+            }
+            el.containerMeta.before = pcGroupFields(el, children);
+            return el;
+        }
+
+        function writePcGroupTag(el, children, plain) {
+            var reason = pcGroupingError(el);
+            if (reason) throw Error(reason);
+            var meta = el.containerMeta?.pc ? el.containerMeta : null;
+            var type = el.boxType === 'list' ? 'ListView' : el.boxType ? 'Layout' : el.isText ? 'Text' :
+                el.isInputText || el.isInputNum ? 'Input' : el.isButton ? 'Button' :
+                el.isEffect ? 'Effect' : el.isCountdown ? 'COUNTDOWN' : 'Img';
+            // 始终与读入时的值比较。仅改动目标槽，保留原大小写、空槽、前导零、动态内容与隐藏参数。
+            var parts = meta ? meta.parts.slice() : [type];
+            var fields = pcGroupFields(el, children);
+            for (var [key, value] of Object.entries(fields)) {
+                if (meta && value === meta.before[key]) continue;
+                if (/[|\r\n<>]/.test(value.replace(/<\$[^<>]*>/g, ''))) throw Error('996PC 参数 ' + key + ' 中存在不支持的分隔符。');
+                var pos = parts.findIndex((part, i) => i > 0 && part.split('=',1)[0].trim().toLowerCase() === key.toLowerCase());
+                if (!value && key !== 'text') {
+                    if (pos > 0) parts.splice(pos,1);
+                    continue;
+                }
+                if (pos > 0) {
+                    var original = parts[pos];
+                    parts[pos] = original.slice(0, original.indexOf('=') + 1) + value;
+                } else {
+                    // 新增参数一律放在 link 之前。996PC 触发字段应位于末尾。
+                    var link = parts.findIndex(part => /^\s*link\s*=/i.test(part));
+                    parts.splice(link < 0 ? parts.length : link, 0, key + '=' + value);
+                }
+            }
+            return '<' + parts.join('|') + '>';
         }
 
         // 纯画布重绘（不触发代码同步，用于动画循环）
@@ -1225,13 +2775,20 @@
             ctx.clearRect(0, 0, canvasW, canvasH);
             ctx.save();
             ctx.scale(zoom, zoom);
+            var grouped=groupMode();
+            paintFlatFrames(grouped);
+            if (grouped) {
+                drawGroupScene();
+                ctx.restore();
+                return;
+            }
             for (var layer = 0; layer < elements.length; layer++) {
                 var el = elements[canvasLayerIndex(layer, background)];
                 if (el.visible !== false && canvasImageReady(el.img)) {
                     ctx.drawImage(el.img, el.x, el.y, el.w, el.h);
                 }
             }
-            drawInputResizeHandles();
+            if (showCanvasFrames()) drawInputResizeHandles();
             ctx.restore();
         }
 
@@ -1252,6 +2809,7 @@
             closeProgressBarDialog();
             if (typeof closeArchiveAssetSelectors === 'function') closeArchiveAssetSelectors();
             folderAssets = next;
+            resetSkinImages();
             renderAllAssets();
         };
 
@@ -1466,7 +3024,10 @@
             var img = new Image();
             img.onload = function() {
                 if (source !== folderAssets || generation !== _archiveAssetGeneration || !selectorAssetAvailable(folderAssets[idx])) return;
-                var isBackground = findDialogBgIndex() < 0;
+                var isBackground = !groupScope && !groupDoc?.locked && findDialogBgIndex() < 0;
+                if (isBackground && groupMode() && currentEngine==='996pc' && groupById('1')) {
+                    return showToast('背景编号 1 已占用，请先核对面板编号');
+                }
                 // 首张对话框背景决定画布尺寸，文字等先添加的元素不改变其身份。
                 if (isBackground) {
                     canvasW = img.width;
@@ -1497,10 +3058,10 @@
                     isImgTag: true,  // 标记为<img:格式
                     isDialogBg: isBackground,
                     assetIdx: getAssetImageIndex(f, idx),
-                    willIdx: f.willIdx // PAK模式下的will序号(按元素独立)
+                    pcWil: f.pakName, willIdx: f.willIdx // PAK模式下的will序号(按元素独立)
                 };
                 elements.push(element);
-                selectCanvasOnly(elements.length - 1);
+                if (!acceptAddedElement()) return;
 
 
                 updatePropsPanel();
@@ -1528,7 +3089,7 @@
 
         function selectedCanvasInput() {
             var el = elements[selectedIdx];
-            return el && el.visible !== false && (el.isInputText || el.isInputNum) && canvasSelection().length === 1 ? el : null;
+            return el && el.visible !== false && (el.isInputText || el.isInputNum || el.boxType) && canvasSelection().length === 1 ? el : null;
         }
 
         function drawInputResizeHandles() {
@@ -1548,7 +3109,12 @@
         }
 
         function hitInputResizeCorner(el, x, y) {
-            if (!el) return null;
+            if (!el || !showCanvasFrames()) return null;
+            if (groupMode()) {
+                var pos=groupScene().frames.get(el), clip=pos?.clip;
+                if (!pos?.visible || clip && (x<clip.l || y<clip.t || x>clip.r || y>clip.b)) return null;
+                x+=el.x-pos.x; y+=el.y-pos.y;
+            }
             var radius = 7 / zoom;
             var nearest = null, nearestDistance = Infinity;
             inputResizeCorners.forEach(function(corner) {
@@ -1580,12 +3146,16 @@
             var width = Math.max(1, resize.width + resize.corner.x * dx);
             var height = Math.max(1, resize.height + resize.corner.y * dy);
             if (width === el.w && height === el.h) return;
+            if (el.boxType && !validDialogPreviewSize(width,height)) return;
             resize.changed = true;
-            el.x = resize.corner.x < 0 ? resize.x + resize.width - width : resize.x;
-            el.y = resize.corner.y < 0 ? resize.y + resize.height - height : resize.y;
-            el.inputWidth = width;
-            el.inputHeight = height;
-            refreshInputCanvas(el);
+            if (groupAxis(el)!=='x') el.x = resize.corner.x < 0 ? resize.x + resize.width - width : resize.x;
+            if (groupAxis(el)!=='y') el.y = resize.corner.y < 0 ? resize.y + resize.height - height : resize.y;
+            if (el.boxType) { el.w=width; el.h=height; }
+            else {
+                el.inputWidth = width;
+                el.inputHeight = height;
+                refreshInputCanvas(el);
+            }
             updatePropsPanel();
             markCanvasDirty();
         });
@@ -1600,6 +3170,10 @@
         }
 
         function hitCanvasElement(x, y) {
+            if (groupMode()) {
+                var scene=groupScene();
+                return scene.positions.get(groupHit(scene,x,y,groupScope)) ?? -1;
+            }
             var background = findDialogBgIndex();
             for (var layer = elements.length - 1; layer >= 0; layer--) {
                 var i = canvasLayerIndex(layer, background);
@@ -1672,8 +3246,9 @@
 
             dragOffsets.forEach(function(item) {
                 if (!canMoveCanvasElement(item.idx)) return;
-                elements[item.idx].x = Math.round(x - item.offsetX);
-                elements[item.idx].y = Math.round(y - item.offsetY);
+                var el=elements[item.idx], axis=groupAxis(el);
+                if (axis!=='x') el.x = Math.round(x - item.offsetX);
+                if (axis!=='y') el.y = Math.round(y - item.offsetY);
             });
             updatePropsPanel();
             markCanvasDirty();
@@ -1695,6 +3270,7 @@
         canvas.addEventListener('mouseleave', function() { updateButtonHover(-1); });
 
         canvas.onmouseup = function() {
+            if (isDragging && groupMode()) { redrawCanvasOnly(); syncCanvasToCode(true); }
             isDragging = false;
 
             // 恢复按钮状态为默认或悬停
@@ -1709,6 +3285,8 @@
 
         // 获取元素类型名称
         function getElementTypeName(el, idx, isDialogBg) {
+            if (el.boxType) return isList(el)?'容器':'容器框架';
+            if (el.isGroupToken) return '脚本控件';
             if (el.isText) return '文字';
             if (el.isButton) return '按钮';
             if (el.isCloseBtn) return '关闭按钮';
@@ -1778,6 +3356,9 @@
 
         function selectCanvasMember(idx, toggle, keepGroup) {
             var group = canvasSelection();
+            if (group.length && groupKey(elements[group[0]].parentId)!==groupKey(elements[idx]?.parentId)) {
+                group=[]; toggle=false;
+            }
             if (toggle && group.includes(idx)) {
                 selectedIndices = group.filter(function(i) { return i !== idx; });
                 if (selectedIdx === idx) selectedIdx = selectedIndices.at(-1) ?? -1;
@@ -1796,7 +3377,8 @@
             var count = movableCanvasSelection(indices, background).length;
             bar.querySelectorAll('button').forEach(function(button) {
                 var required = button.dataset.action.startsWith('distribute') ? 3 : 2;
-                var disabled = count < required;
+                var axis=button.dataset.action.endsWith('X')?'x':'y';
+                var disabled = count < required || indices.some(i=>groupAxis(elements[i])===axis);
                 if (button.disabled === disabled) return;
                 button.disabled = disabled;
                 if (!button.dataset.hint) button.dataset.hint = button.title;
@@ -1806,6 +3388,7 @@
 
         function arrangeCanvasSelection(axis, distribute) {
             var indices = movableCanvasSelection();
+            if (indices.some(i=>groupAxis(elements[i])===axis)) return;
             if (indices.length < (distribute ? 3 : 2)) return;
             // 只排序选区副本。按画布原点坐标计算，不改变图层、选中顺序和控件尺寸。
             indices.sort((a, b) => elements[a][axis] - elements[b][axis]);
@@ -1856,7 +3439,8 @@
             var selection = canvasSelection();
             var primary = selection.includes(idx) ? elements[selectedIdx] : clicked;
             var group = new Set(selection.includes(idx) ? selection.map(function(i) { return elements[i]; }) : [clicked]);
-            var slots = foregroundSlots(background);
+            if (groupMode() && !allowGroupChange()) return;
+            var slots = foregroundSlots(background).filter(i=>groupKey(elements[i].parentId)===groupKey(clicked.parentId));
             // 从要移向的一端开始交换。每段连续选区只跨过一个未选中的邻居。
             if (direction > 0) slots.reverse();
             var moved = false;
@@ -1876,7 +3460,11 @@
             elements.forEach(function(el, i) { positions.set(el, i); });
             selectedIdx = positions.get(primary);
             selectedIndices = Array.from(group, function(el) { return positions.get(el); });
-            commitCanvasLayout();
+            if (groupMode()) {
+                groupScope=primary.parentId || '';
+                revealGroupItem(primary);
+                finishGroupChange();
+            } else commitCanvasLayout();
 
             // 属性面板整体重建后让操作行留在视野内，键盘仍能继续调层。
             var row = document.querySelector('.element-item[data-idx="' + positions.get(clicked) + '"]');
@@ -1887,11 +3475,12 @@
             }
         }
 
-        function layerMoveButton(idx, direction, disabled, grouped) {
-            var label = (grouped ? '选中元素' : '') + (direction > 0 ? '上移一层' : '下移一层');
+        function layerMoveButton(idx, direction, disabled, grouped, list=false) {
+            var up=list ? direction<0 : direction>0;
+            var label = (grouped ? '选中元素' : '') + (list ? (up?'向前一行':'向后一行') : (up?'上移一层':'下移一层'));
             return '<button class="layer-move" data-action="moveCanvasLayer" data-idx="' + idx +
                 '" data-val="' + direction + '" title="' + label + '" aria-label="' + label + '"' +
-                (disabled ? ' disabled' : '') + '>' + (direction > 0 ? '↑' : '↓') + '</button>';
+                (disabled ? ' disabled' : '') + '>' + (up ? '↑' : '↓') + '</button>';
         }
 
         function updatePropsPanel() {
@@ -1901,6 +3490,9 @@
             var html = '';
             var dlgIdx = normalizeDialogBackground();
             updateArrangeButtons(indices, dlgIdx);
+            var scene=groupMode()?groupScene():null;
+            if (!groupById(groupScope)) groupScope='';
+            groupToolbar(indices,scene);
 
             // 始终显示选中元素属性（如果有选中）
             if (selectedIdx >= 0) {
@@ -1912,7 +3504,12 @@
                 html += '<div class="prop-section-title">选中元素</div>';
                 html += '<div class="prop-row"><label>类型</label><input value="' + typeName + '" readonly></div>';
 
-            if (isDialogBg) {
+            if (scene) html+=groupProperties(el,scene);
+            if (el.boxType || el.isGroupToken) {
+                // 容器专用属性已在上方显示。
+            } else if (isDialogBg && scene && currentEngine==='996pc') {
+                html+='<div class="group-note">新面板背景，保留原窗口设置</div>';
+            } else if (isDialogBg) {
                 // 对话框背景属性（完整 OPENMERCHANTBIGDLG 参数）
                 var posNames = ['左上角', '右上角', '左下角', '右下角', '居中'];
                 var posOpts = '';
@@ -1939,7 +3536,7 @@
                     html += '<div class="prop-row"><label>九宫格</label><select id="propNineGrid" onchange="updateDialogConfig(\'nineGrid\', Number(this.value))"><option value="0">关闭</option><option value="1"' + (dialogConfig.nineGridWidth > 0 ? ' selected' : '') + '>开启</option></select></div>';
                     if (dialogConfig.nineGridWidth > 0) html += '<div class="prop-row">下方宽高设置九宫格目标尺寸，预览为近似拉伸。</div>';
                 }
-                html += '<div class="prop-row"><label>名称</label><input value="' + el.name + '" readonly></div>';
+                html += '<div class="prop-row"><label>名称</label><input value="' + propertyValue(el.name) + '" readonly></div>';
             } else if (el.canvasTag?.raw) {
                 html += '<div class="prop-row">此控件使用动态坐标或未识别的格式，导出时保留原句。请在代码区修改。</div>';
             } else if (el.isText) {
@@ -1983,14 +3580,14 @@
                 html += '<div class="prop-row"><label>播放张数</label><input type="number" min="1" value="' + (el.effectFrameCount ?? 8) + '" onchange="updateEffectProp(' + selectedIdx + ', \'frameCount\', this.value)"></div>';
                 html += '<div class="prop-row"><label>帧间隔 (ms)</label><input type="number" min="1" value="' + (el.effectSpeed ?? 100) + '" onchange="updateEffectProp(' + selectedIdx + ', \'speed\', this.value)"></div>';
             } else if (el.isEquipFrame) {
-                html += '<div class="prop-row"><label>名称</label><input value="' + el.name + '" readonly></div>';
+                html += '<div class="prop-row"><label>名称</label><input value="' + propertyValue(el.name) + '" readonly></div>';
                 html += '<div class="prop-row"><label>物品名字</label><input id="propEquipName" type="text" value="' + escapeHtml(el.equipItemName || '物品名字').replace(/"/g, '&quot;') + '" onchange="updateEquipFrameProp(' + selectedIdx + ', \'itemName\', this.value)"></div>';
                 if (el.equipSource?.dynamic) html += '<div class="prop-row">坐标由脚本计算，保留原表达式。</div>';
                 if (el.equipSource && !el.equipSource.query && el.equipItemName === el.equipSource.expression) {
                     html += '<div class="prop-row">保留原始 IDX 或表达式。填写物品名后将改用数据库查询。</div>';
                 }
             } else if (el.isCloseBtn) {
-                html += '<div class="prop-row"><label>名称</label><input value="' + el.name + '" readonly></div>';
+                html += '<div class="prop-row"><label>名称</label><input value="' + propertyValue(el.name) + '" readonly></div>';
                 html += '<div class="prop-row"><label>说明</label><input value="坐标已同步至对话框关闭按钮参数" readonly></div>';
             } else if (el.isProgressBar) {
                 html += '<div class="prop-row"><button class="btn btn-primary" data-action="editCanvasProgress">编辑进度条参数</button></div>';
@@ -1999,25 +3596,31 @@
                 if (el.progressBarMissing) html += '<div class="prop-row">部分素材不可用，保留原图号。</div>';
                 if (progressRatio(progressOptions(el.progressBarOptions)) === null) html += '<div class="prop-row">动态值按满图定位，实际进度由游戏计算。</div>';
             } else {
-                html += '<div class="prop-row"><label>名称</label><input value="' + el.name + '" readonly></div>';
+                html += '<div class="prop-row"><label>名称</label><input value="' + propertyValue(el.name) + '" readonly></div>';
             }
 
             var coordinateLock = isDialogBg ? ' readonly title="背景固定在画布原点"' :
                 el.canvasTag?.raw || el.equipSource?.dynamic ? ' readonly title="原始语句由脚本定位"' : '';
-            html += '<div class="prop-row"><label>X坐标</label><input type="number" id="propX" value="' + el.x + '"' + coordinateLock + ' onchange="updateElementProp(' + selectedIdx + ',\'x\',this.value)"></div>';
-            html += '<div class="prop-row"><label>Y坐标</label><input type="number" id="propY" value="' + el.y + '"' + coordinateLock + ' onchange="updateElementProp(' + selectedIdx + ',\'y\',this.value)"></div>';
+            var axis=groupAxis(el);
+            html += '<div class="prop-row"><label>X坐标</label><input type="number" id="propX" value="' + el.x + '"' + (axis==='x'?' readonly':coordinateLock) + ' onchange="updateElementProp(' + selectedIdx + ',\'x\',this.value)"></div>';
+            html += '<div class="prop-row"><label>Y坐标</label><input type="number" id="propY" value="' + el.y + '"' + (axis==='y'?' readonly':coordinateLock) + ' onchange="updateElementProp(' + selectedIdx + ',\'y\',this.value)"></div>';
             html += '<div class="prop-row"><label>宽度</label><input type="number" id="propW" value="' + el.w + '" onchange="updateElementProp(' + selectedIdx + ',\'w\',this.value)"></div>';
             html += '<div class="prop-row"><label>高度</label><input type="number" id="propH" value="' + el.h + '" onchange="updateElementProp(' + selectedIdx + ',\'h\',this.value)"></div>';
-            html += '<button class="btn btn-danger delete-btn" data-action="deleteSelected">' + (selection.size > 1 ? '删除选中的 ' + selection.size + ' 个元素' : '删除元素') + '</button>';
+            if (!groupDoc?.locked) html += '<button class="btn btn-danger delete-btn" data-action="deleteSelected">' +
+                (scene && indices.some(i=>scene.kids(elements[i]).length) ? '删除选中项及其全部内容' :
+                selection.size > 1 ? '删除选中的 ' + selection.size + ' 个元素' : '删除元素') + '</button>';
             html += '</div>';
             }
 
             // 始终显示画布元素列表
             html += '<div class="prop-section">';
-            html += '<div class="prop-section-title"><span class="layer-note">上方在前</span>画布元素 (' + elements.length + ')</div>';
+            var layerNote=scene && elements.some(isList) ? '列表按行序' : '上方在前';
+            html += '<div class="prop-section-title"><span class="layer-note">'+layerNote+'</span>画布元素 (' + elements.length + ')</div>';
             html += '<div class="elements-list">';
             if (elements.length === 0) {
                 html += '<div class="empty-hint" style="padding:20px">暂无元素</div>';
+            } else if (scene) {
+                html+=groupLayerRows(scene,selection,dlgIdx);
             } else {
                 var slots = foregroundSlots(dlgIdx);
                 var canRaise = false, canLower = false;
@@ -2044,9 +3647,15 @@
             html += '</div></div>';
 
             content.innerHTML = html;
+            if (isList(elements[selectedIdx])) refreshSkinEditor();
+            if (scene && currentEngine==='996pc') {
+                content.querySelectorAll('#propBold,#propFont,#inputProp-minVal,#inputProp-maxVal,#inputProp-borderColor,#inputProp-bgColor')
+                    .forEach(input=>{input.closest('.prop-row').hidden=true;});
+            }
         }
 
         // 更新对话框配置
+
         function updateDialogConfig(key, value) {
             // PAK模式下不允许手动修改willIndex
             if (key === 'willIndex' && window._pakMode) return;
@@ -2092,6 +3701,10 @@
 
         window.selectElement = function(idx, event) {
             if (!elements[idx]) return;
+            if (groupMode()) {
+                groupScope=elements[idx].parentId || '';
+                revealGroupItem(elements[idx]);
+            }
             selectCanvasMember(idx, event?.ctrlKey, false);
             updatePropsPanel();
             redrawCanvasOnly();
@@ -2100,6 +3713,13 @@
 
         function deleteCanvasElements(indices) {
             if (!indices.length) return;
+            if (groupMode() && !indices.every(i=>elements[i]?.isCloseBtn)) {
+                if (!allowGroupChange()) return;
+                var scene=groupScene(), picked=indices.map(i=>elements[i]);
+                indices=groupBranch(picked,scene).map(el=>scene.positions.get(el));
+                if (groupDoc) groupDoc.parts=null;
+                if (indices.length===elements.length) {groupDoc=null;groupScope='';}
+            }
             var removed = new Set(indices);
             var background = findDialogBgIndex();
             if (removed.has(background)) {
@@ -2116,6 +3736,8 @@
                 remap.set(i, remap.size);
                 return true;
             });
+            releaseEmptyGroupModel();
+            if (groupScope && !groupById(groupScope)) groupScope='';
             selectedIndices = remaining.map(function(i) { return remap.get(i); });
             selectedIdx = remap.get(primary) ?? selectedIndices.at(-1) ?? -1;
             dragOffsets = [];
@@ -2138,6 +3760,9 @@
         window.updateElementProp = function(idx, prop, val) {
             var el = elements[idx];
             if (!el) return;
+            if (groupMode() && (!Number.isSafeInteger(Number(val)) || String(val).trim()==='')) {
+                updatePropsPanel(); return showToast('请输入有效的整数');
+            }
             if (el.isDialogBg && currentEngine === 'gom' && dialogConfig.nineGridWidth && (prop === 'w' || prop === 'h')) {
                 var w = prop === 'w' ? Number(val) : el.w, h = prop === 'h' ? Number(val) : el.h;
                 if (!validDialogPreviewSize(w, h)) {
@@ -2156,7 +3781,12 @@
                 updatePropsPanel();
                 return;
             }
+            if (groupAxis(el)===prop) return updatePropsPanel();
+            if (el.boxType && (prop==='w' || prop==='h') && !validDialogPreviewSize(prop==='w'?Number(val):el.w,prop==='h'?Number(val):el.h)) {
+                showToast('请输入有效的容器宽高'); return updatePropsPanel();
+            }
             el[prop] = parseInt(val) || 0;
+            if (groupMode()) updatePropsPanel();
             if ((el.isInputText || el.isInputNum) && (prop === 'w' || prop === 'h')) {
                 el.inputWidth = Math.max(1, el.w);
                 el.inputHeight = Math.max(1, el.h);
@@ -2905,7 +4535,7 @@
                     textSize: 12,     // 默认12号
                     textBold: false   // 默认不加粗
                 });
-                selectCanvasOnly(elements.length - 1);
+                if (!acceptAddedElement()) return;
                 updatePropsPanel();
                 redraw();
             };
@@ -3129,7 +4759,10 @@
             var img = new Image();
             img.onload = function() {
                 if (source !== folderAssets || generation !== _archiveAssetGeneration) return;
-                var isBackground = findDialogBgIndex() < 0;
+                var isBackground = !groupScope && !groupDoc?.locked && findDialogBgIndex() < 0;
+                if (isBackground && groupMode() && currentEngine==='996pc' && groupById('1')) {
+                    return showToast('背景编号 1 已占用，请先核对面板编号');
+                }
                 // 首张对话框背景决定画布尺寸。
                 if (isBackground) {
                     canvasW = img.width;
@@ -3160,10 +4793,10 @@
                     isImgTag: true,
                     isDialogBg: isBackground,
                     assetIdx: getAssetImageIndex(f, idx),
-                    willIdx: f.willIdx
+                    pcWil: f.pakName, willIdx: f.willIdx
                 };
                 elements.push(element);
-                selectCanvasOnly(elements.length - 1);
+                if (!acceptAddedElement()) return;
 
 
                 updatePropsPanel();
@@ -3628,7 +5261,7 @@
                     effectFrameCount:frameCount, effectSpeed:speed, effectArchiveId:startAsset.archiveId,
                     effectPakName:startAsset.pakName
                 }, result));
-                selectCanvasOnly(elements.length - 1);
+                if (!acceptAddedElement()) return;
                 updatePropsPanel();
                 redraw();
                 showToast('✅ 特效已添加到画布');
@@ -3659,7 +5292,7 @@
                     countdownSeconds: seconds,
                     countdownColor: color
                 });
-                selectCanvasOnly(elements.length - 1);
+                if (!acceptAddedElement()) return;
                 updatePropsPanel();
                 redraw();
                 showToast('✅ 倒计时已添加到画布');
@@ -3694,7 +5327,7 @@
                     inputPlaceholder: '请输入',
                     inputPlaceholderColor: 128
                 });
-                selectCanvasOnly(elements.length - 1);
+                if (!acceptAddedElement()) return;
                 updatePropsPanel();
                 redraw();
                 showToast('✅ 文本框已添加到画布');
@@ -3729,7 +5362,7 @@
                     inputPlaceholder: '请输入数字',
                     inputPlaceholderColor: 128
                 });
-                selectCanvasOnly(elements.length - 1);
+                if (!acceptAddedElement()) return;
                 updatePropsPanel();
                 redraw();
                 showToast('✅ 数字框已添加到画布');
@@ -3833,7 +5466,7 @@
                         originalW: defaultImg.width,
                         originalH: defaultImg.height,
                         isButton: true,
-                        willIdx: defaultAsset.willIdx,
+                        pcWil: defaultAsset.pakName, willIdx: defaultAsset.willIdx,
                         buttonImages: [dLocal, hLocal, cLocal],
                         buttonScript: '按钮触发',  // 默认触发脚本
                         buttonImgs: {  // 存储三张图片
@@ -3844,7 +5477,7 @@
                         buttonState: 'default'  // 当前状态: default, hover, click
                     };
                     elements.push(element);
-                    selectCanvasOnly(elements.length - 1);
+                    if (!acceptAddedElement()) return;
 
                     updatePropsPanel();
                     redraw();
@@ -3874,12 +5507,20 @@
 
         window.clearCanvas = function() {
             var draft = document.getElementById('codeOutput');
-            if (complexCanvasSource(draft?.value) || (_linkedEditorPath && hasProtectedCanvasDraft())) return preserveCanvasSource();
+            // 仅有注释的本地草稿也防止自动回写，但不阻止用户明确清空。联动文件仍保留保护。
+            var commentsOnly=!_linkedEditorPath && draft?.value===protectedFlatSource &&
+                draft.value.split(/\r?\n/).every(line=>/^\s*(?:;|\/\/|$)/.test(line));
+            if ((!commentsOnly && complexCanvasSource(draft?.value)) || (_linkedEditorPath && hasProtectedCanvasDraft())) return preserveCanvasSource();
+            if (_codeToCanvasTimer) { clearTimeout(_codeToCanvasTimer); _codeToCanvasTimer=null; }
+            clearCanvasProtectionHint();
             if (draft && (containsLoadingBar(draft.value) || unsupportedWindow(draft.value))) {
                 draft.value = '';
                 _lastCodeSnapshot = '';
             }
             resetCanvasWindowExtras();
+            resetGroups();
+            if (draft) draft.value='';
+            _lastCodeSnapshot='';
             elements = []; selectedIdx = -1;
             selectedIndices = []; isDragging = false; dragOffsets = [];
             if (effectAnimationId) {
@@ -4040,6 +5681,7 @@
                 if (sameAssetIdentity(asset,_archiveInspectorAsset)) { _archiveInspectorAsset=asset; updateArchiveInspectionDetails(); }
             });
             if (changed) {
+                repaintSkins();
                 _virtualList.lastStart = -1; _renderVisibleAssets();
                 updateArchiveCountDelta(document.getElementById('fileCount'),visibleDelta);
                 updateArchiveCountDelta(document.getElementById('assetCount'),totalDelta);
@@ -5724,7 +7366,7 @@
                     equipItemName: '物品名字',
                     equipItemCount: 0
                 });
-                selectCanvasOnly(elements.length - 1);
+                if (!acceptAddedElement()) return;
                 updatePropsPanel();
                 redraw();
                 showToast('✅ 装备框已添加到画布');
@@ -5799,7 +7441,7 @@
                 el.x = Math.round((canvasW - el.w)/2);
                 el.y = Math.max(0, canvasH - el.h - 20);
                 elements.push(el);
-                selectCanvasOnly(elements.length - 1);
+                if (!acceptAddedElement()) return;
                 updatePropsPanel();
                 redraw();
                 syncCanvasToCode(true);
@@ -5851,6 +7493,8 @@
         // 生成代码
         function generateCode() {
             var existing = document.getElementById('codeOutput')?.value;
+            if (typeof _codeToCanvasTimer !== 'undefined' && _codeToCanvasTimer) return showToast('正在读取代码，请稍候');
+            if (existing && existing===protectedFlatSource) return preserveCanvasSource();
             if (complexCanvasSource(existing) || (_linkedEditorPath && hasProtectedCanvasDraft())) return preserveCanvasSource();
             if (unsupportedWindow(existing)) { showToast('此窗口使用动态参数或其他引擎写法，已保留原稿。'); return; }
             if (containsLoadingBar(existing)) {
@@ -5873,11 +7517,14 @@
             }
             var codeText = generateCodeSilent(willIndex);
             if (codeText === null) {
+                if (groupIssue) return;
                 showToast('缺少 WIL 序号。请设置素材包序号或添加背景，已保留当前代码。');
                 return;
             }
             var codeOutput = document.getElementById('codeOutput');
+            acceptGroupCode(codeText);
             if (codeOutput) codeOutput.value = codeText;
+            _lastCodeSnapshot=codeText;
             showToast('✅ 代码生成成功');
         }
 
@@ -5885,7 +7532,9 @@
         function parseCodeToCanvas() {
             var codeOutput = document.getElementById('codeOutput');
             var codeText = codeOutput.value.trim();
+            if (groupSyntax(codeText)) return importGroupSource(codeOutput.value);
             if (complexCanvasSource(codeText)) return preserveCanvasSource();
+
             if (unsupportedWindow(codeText)) { showToast('此窗口使用动态参数或其他引擎写法，已保留原稿。'); return; }
             if (containsLoadingBar(codeText)) {
                 if (currentEngine === '996pc') openLoadingBarEditor(codeText);
@@ -5899,6 +7548,8 @@
 
             // 清空画布
             cancelPendingCanvasCode();
+            resetGroups();
+            var serial=groupImportSerial;
             elements = [];
             selectedIdx = -1;
             selectedIndices = [];
@@ -6026,7 +7677,9 @@
             }
 
             if (pendingElements.length === 0) {
-                showToast('⚠️ 未解析到有效代码（图片/按钮/特效等需要先加载素材）');
+                protectedFlatSource=codeOutput.value || null;
+                groupIssue='未识别到有效控件，保留代码区内容';
+                preserveCanvasSource();
                 return;
             }
 
@@ -6131,7 +7784,7 @@
             });
 
             function finalizeParse() {
-                if (hasProtectedCanvasDraft()) return;
+                if (serial!==groupImportSerial || hasProtectedCanvasDraft()) return;
                 if (!hasDialog) resetCanvasWindowExtras();
                 // 按原始顺序添加元素（过滤加载失败的）
                 elements = [];
@@ -6274,10 +7927,13 @@
                 return;
             }
             // 如果有输入框获得焦点，不处理快捷键
-            if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) {
+            if (document.activeElement && document.activeElement!==frameToggle &&
+                (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) {
                 return;
             }
 
+            if (e.key==='Escape' && groupScope) { e.preventDefault(); groupAction('exit'); return; }
+            if (document.activeElement?.tagName==='SELECT') return;
             // Ctrl+C 复制
             if (e.ctrlKey && e.key === 'c') {
                 e.preventDefault();
@@ -6328,8 +7984,9 @@
                 if (moved) {
                     canvasSelection().forEach(function(idx) {
                         if (!canMoveCanvasElement(idx)) return;
-                        elements[idx].x += dx;
-                        elements[idx].y += dy;
+                        var locked=groupAxis(elements[idx]);
+                        if (locked!=='x') elements[idx].x += dx;
+                        if (locked!=='y') elements[idx].y += dy;
                     });
                     redrawCanvasOnly();
                     updatePropsPanel();
@@ -6339,6 +7996,8 @@
         });
 
         function copySelectedElements() {
+            if (groupMode()) return copyGroupItems();
+            groupClipboard=null;
             // 按图层顺序复制，关闭按钮归对话框所有，不能在同一窗口重复创建。
             var selected = new Set(canvasSelection());
             var background = findDialogBgIndex();
@@ -6354,7 +8013,7 @@
         function cloneElement(el) {
             // 图片与帧位图只读共享，可编辑的配置与播放状态独立。
             var cloned = Object.assign({}, el);
-            ['canvasTag', 'equipSource', 'effectSyntax', 'progressBarOptions'].forEach(function(key) {
+            ['canvasTag', 'equipSource', 'effectSyntax', 'progressBarOptions', 'containerMeta', 'pcWindow', 'pcChildren', 'pcSkin'].forEach(function(key) {
                 if (el[key]) cloned[key] = structuredClone(el[key]);
             });
             ['buttonImages', 'effectFrames', 'animFrames'].forEach(function(key) {
@@ -6417,6 +8076,7 @@
                 if (!mapping.has(oldId)) mapping.set(oldId, id);
             }
             remapInputLinks(pasted, mapping);
+            if (groupMode() || groupClipboard) return pasteGroupItems(pasted);
             selectedIndices = pasted.map(function(el) {
                 el.x += 10;
                 el.y += 10;
@@ -6489,6 +8149,7 @@
             _vscode.postMessage({
                 type: 'fullState',
                 elements: elements.map(serializeElement),
+                groupDoc: groupDoc, groupScope: groupScope,
                 canvasW: canvasW,
                 canvasH: canvasH,
                 dialogConfig: dialogConfig,
@@ -6505,7 +8166,7 @@
             if (options?.layoutChanged && !_applyingRemote) postFullCanvasState();
             persistEditorState();
             if (_syncLock) return;
-            if (hasProtectedCanvasDraft()) { cancelPendingCanvasCode(); return; }
+            if (hasProtectedCanvasDraft() || _codeToCanvasTimer) { cancelPendingCanvasCode(); return; }
             if (!engCfg().supportsCodeGeneration) {
                 if (_canvasToCodeTimer) clearTimeout(_canvasToCodeTimer);
                 var unsupportedOutput = document.getElementById('codeOutput');
@@ -6549,7 +8210,8 @@
 
                 // 静默生成代码
                 var newCode = generateCodeSilent(willIndex);
-                if (newCode !== null && newCode !== _lastCodeSnapshot) {
+                if (newCode!==null) acceptGroupCode(newCode);
+                if (newCode !== null && (newCode !== _lastCodeSnapshot || (groupMode() && document.getElementById('codeOutput').value!==newCode))) {
                     _lastCodeSnapshot = newCode;
                     // 联动模式：发送到VSCode文本编辑器
                     if (_linkedEditorPath && _vscode) {
@@ -6572,9 +8234,247 @@
         // 静默版generateCode，返回代码字符串而不是写入textarea
         function pad3(n){var s=String(Math.round(Math.abs(n)));while(s.length<3)s="0"+s;return n<0?"-"+s:s}
         var INPUT_CANVAS_COORDINATE_BIAS = 4;
+        var groupScope = '', groupDoc = null, groupAccepted = null, groupIssue = '';
+        var groupClipboard = null, groupImportSerial = 0, protectedFlatSource=null;
+        function groupEngine() { return groupDoc?.engine || currentEngine; }
+        function groupMode() { return !!groupDoc || elements.some(el => el.boxType || el.groupId || el.parentId || el.isGroupToken); }
+        // 只接管可以完整还原的独立面板或 #SAY 片段。未通过校验时保留上一幅画布与当前原稿。
+        function groupSyntax(source) {
+            // 旧版特效与进度条允许独立的 #L3~L4 外部引用；没有父节点声明时仍按独立片段保留前缀。
+            if (!source) return false;
+            var shape=source.replace(/(<&?(?:playimg(?:ex)?|progressbar):)#[a-z]*\d+~[a-z]*\d+:/gi,'$1');
+            return (/<&?(?:layout|listview)(?=[:|>])|<&?[a-z][a-z0-9]*:\s*(?:~#|#[^:\r\n>]*~)/i.test(shape) ||
+                /<\s*(?!loadingbar\s*\|)[a-z]\w*\s*\||\|\s*children\s*=/i.test(source));
+        }
+        function resetGroups() {
+            groupScope=''; groupDoc=null; groupAccepted=null; groupIssue=''; protectedFlatSource=null;
+            groupImportSerial++;
+        }
+        function approvedGroupSource(source) {
+            return groupAccepted!==null && source===groupAccepted && (!groupDoc || groupEngine()===currentEngine);
+        }
+        function acceptGroupCode(text) {
+            if (groupMode() || groupAccepted!==null) groupAccepted=groupSyntax(text)?text:null;
+        }
+        function groupPlainTag(el, i=el.assetIdx ?? 0, will=el.willIdx, plan) {
+            var x=Math.round(el.x), y=Math.round(el.y);
+            if (el.isGroupToken || el.boxType || el.isCloseBtn) return '';
+            if (el.isText) return generateCanvasText(el,x,y);
+            if (el.isButton) return generateCanvasButton(el,x,y,will);
+            if (el.isEquipFrame) return canvasEquipmentCode(el,plan || canvasEquipmentPlan([el]));
+            if (el.isProgressBar) return generateCanvasProgress(el,x,y,will);
+            if (el.isCountdown) return '<&COUNTDOWN:'+(el.countdownSeconds ?? 59)+':1:'+(el.countdownColor ?? 255)+':'+pad3(x+4)+':'+pad3(y+4)+'>';
+            if (el.isInputText || el.isInputNum) return generateCanvasInput(el,x,y);
+            if (el.isEffect) return generateCanvasEffect(el,x,y,will);
+            if (el.isImgTag) return generateCanvasImage(el,el.assetIdx ?? i,el.willIdx ?? will,x,y);
+            return '<&imgex:'+(el.willIdx ?? will)+':'+(el.assetIdx ?? (i+1))+':'+pad3(x)+':'+pad3(y)+'>';
+        }
+        function groupCode(will) {
+            if (groupEngine()!==currentEngine) throw Error('容器使用其他引擎的格式，请切回原引擎');
+            var tree=validateGroups(elements,currentEngine), pc=currentEngine==='996pc';
+            var plan=canvasEquipmentPlan(elements), doc=groupDoc || {}, bg=elements[findDialogBgIndex()];
+            var windowCode=!pc && bg ? canvasDialogCode(will || bg.willIdx,bg.assetIdx) : '';
+            var nodes=elements.filter(el=>!el.isCloseBtn && (pc || el!==bg));
+            var codes=new Map();
+            for (var el of nodes) {
+                var body;
+                if (pc) {
+                    var children=tree.kids(el).map(child=>child.groupId);
+                    if (children.some(id=>!id)) throw Error('子控件缺少面板编号');
+                    var actual=el.pcAnonymous && !el.parentId ? Object.assign({},el,{groupId:''}):el;
+                    body=writePcGroupTag(actual,children,'');
+                } else {
+                    if (el.isText && el.parentId) {
+                        var zero=el.canvasTag?.relative?0:-4;
+                        if (el.x===zero && el.y===zero) throw Error('容器内文字的脚本坐标 0:0 会触发流式布局，请移动 1 像素');
+                    }
+                    body=writeLegacyGroupTag(el,groupPlainTag(el,tree.positions.get(el),will,plan));
+                }
+                if (!body) throw Error('控件未生成完整代码');
+                codes.set(el,body);
+            }
+            if (doc.parts && nodes.length===doc.parts.length-1 && nodes.every(el=>Number.isInteger(el.groupSlot))) {
+                var parts=doc.parts.slice();
+                for (var el of nodes) parts[el.groupSlot]+=codes.get(el);
+                var code=parts.join('');
+                // 只替换完整的活动命令，不能误改注释中的历史副本。
+                function patchCommand(original, replacement) {
+                    code=code.split('\n').map(line=>line.trim()===original?line.replace(original,()=>replacement):line).join('\n');
+                }
+                if (doc.window && windowCode && windowCode!==doc.windowSeed) patchCommand(doc.window,windowCode);
+                if (doc.queries?.length) {
+                    if (plan.lines.length!==doc.queries.length) throw Error('物品查询数量变化，请先将查询和控件拆成独立脚本');
+                    doc.queries.forEach(function(line,i) {
+                        if (doc.querySeed[i]!==plan.lines[i]) patchCommand(line,plan.lines[i]);
+                    });
+                } else if (plan.lines.length) throw Error('此片段新增了物品查询，请先在脚本里定义物品');
+                return code;
+            }
+            var lines=groupScene().order.filter(el=>codes.has(el)).map(el=>codes.get(el));
+            if (doc.header) {
+                var head=doc.header;
+                if (windowCode || plan.lines.length) {
+                    var actions=plan.lines.slice();
+                    if (windowCode) actions.push(windowCode);
+                    var block=(/^\s*#act\b/im.test(head)?'':'#ACT\n')+actions.join('\n')+'\n';
+                    if (/^[ \t]*#say\b/im.test(head)) head=head.replace(/^[ \t]*#say\b/im,match=>block+match);
+                    else head+=block+'#SAY\n';
+                }
+                return head+lines.join('\n');
+            }
+            return canvasDialogScript(windowCode,plan,lines);
+        }
+        function tryGroupCode(will) {
+            try {
+                var code=groupCode(will);
+                groupIssue='';
+                return code;
+            } catch (error) {
+                groupIssue=error.message;
+                var hint=document.getElementById('canvasCodeHint');
+                hint.hidden=false; hint.textContent=groupIssue+'，已暂停回写。';
+                showToast(hint.textContent);
+                return null;
+            }
+        }
+        function connectPcGroups(items) {
+            var tree=groupIndex(items);
+            for (var parent of items) {
+                if (!parent.groupId && (parent.boxType || parent.pcChildren?.length)) {
+                    parent.groupId=nextGroupId(items);
+                    parent.pcAnonymous=true;
+                }
+                for (var id of parent.pcChildren || []) {
+                    var child=tree.ids.get(groupKey(id));
+                    if (!child || child.parentId) throw Error('子控件 '+id+' 缺失或被多次引用');
+                    child.parentId=parent.groupId;
+                }
+            }
+            // 列表的 children 顺序独立于声明顺序。groupSlot 保留原文顺序用于局部回写。
+            for (var p of items.slice()) {
+                if (!p.pcChildren?.length) continue;
+                var kids=p.pcChildren.map(id=>tree.ids.get(groupKey(id)));
+                var slots=kids.map(k=>items.indexOf(k)).sort((a,b)=>a-b);
+                slots.forEach((i,j)=>items[i]=kids[j]);
+            }
+        }
+        function readGroupSource(source) {
+            var pc=currentEngine==='996pc', tags=[], parts=[], start=-1, depth=0, end=0;
+            var doc={engine:currentEngine,parts,locked:false};
+            for (var i=0;i<source.length;i++) {
+                var c=source[i];
+                if (c==='<') {
+                    if (!depth++) start=i;
+                } else if (c==='>' && depth && !--depth) {
+                    var token=source.slice(start,i+1);
+                    if (/^<\$STR\([^<>\r\n]+\)>$/i.test(token)) continue;
+                    if (!/^<\s*&?[a-z]\w*\s*[:|]/i.test(token) || /[\r\n]/.test(token)) throw Error('请单独导入可定位的界面标签');
+                    parts.push(source.slice(end,start)); end=i+1; tags.push(token);
+                }
+            }
+            if (depth || !tags.length) throw Error('容器语句尚未完整');
+            parts.push(source.slice(end));
+            var header=parts[0], lines=header.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+            var queries=readEquipmentQueries(lines);
+            var windows=lines.filter(s=>/^(?:OPENMERCHANTBIGDLG|OPENBIGDIALOGBOX)\s/i.test(s));
+            doc.queries=lines.filter(s=>/^GetDBItemFieldValue\s/i.test(s));
+            if (windows.length>1 || (pc && (windows.length || queries.size)) || queries.size!==doc.queries.length ||
+                (windows.length && !readCanvasDialog(windows,true)) || lines.filter(s=>/^#say$/i.test(s)).length>1 ||
+                lines.some(s=>!/^(\[@[^\]]+\]|#(?:if|act|say))$/i.test(s) && !windows.includes(s) && !doc.queries.includes(s) && !/^(;|\/\/)/.test(s)))
+                throw Error('请单独导入一个 #SAY 面板，保留条件和脚本逻辑在原文件');
+            if (lines.length && !windows.length && !queries.size) doc.header=header;
+            doc.window=windows[0];
+            doc.locked=lines.some(s=>/^(;|\/\/)/.test(s)) || !!doc.queries.length || !!(doc.window && lines.some(s=>/^\[@(?!main\])/i.test(s)));
+            for (var part of parts.slice(1)) {
+                var rest=part.replace(/<\$STR\([^<>\r\n]+\)>/gi,'').replace(/^[ \t]*(?:;|\/\/).*$/gm,'');
+                if (/[^\s\\]/.test(rest)) throw Error('含条件分支、交互事件或无法定位的内容');
+                if (part.trim()) doc.locked=true;
+            }
+            var items=tags.map(function(tag,slot) {
+                if (pc!==/^<\s*\w+\s*\|/i.test(tag)) throw Error('当前引擎与脚本格式不符，请分开编辑新旧面板');
+                var el=pc?readPcGroupTag(tag):readLegacyGroupTag(tag,queries);
+                el.groupSlot=slot;
+                return el;
+            });
+            if (pc) connectPcGroups(items);
+            if (items.filter(el=>el.isDialogBg).length>1) throw Error('窗口背景重复');
+            if (doc.queries.length) {
+                doc.querySeed=canvasEquipmentPlan(items).lines;
+                if (doc.querySeed.length!==doc.queries.length ||
+                    !doc.querySeed.every((line,i)=>line===doc.queries[i])) throw Error('物品查询与面板无法逐行对应');
+            }
+            validateGroups(items,currentEngine);
+            return {items,doc};
+        }
+        function importGroupSource(source) {
+            cancelPendingCanvasCode();
+            if (_codeToCanvasTimer) { clearTimeout(_codeToCanvasTimer); _codeToCanvasTimer=null; }
+            groupImportSerial++;
+            var previous={elements,groupDoc,groupScope,selectedIdx,selectedIndices,config:Object.assign({},dialogConfig)};
+            try {
+                var result=readGroupSource(source), doc=result.doc, items=result.items;
+                if (doc.window) {
+                    readCanvasDialog([doc.window]);
+                    doc.windowSeed=canvasDialogCode(dialogConfig.willIndex,dialogConfig.imgIdx);
+                    var item=parseCanvasImage('<&img:'+dialogConfig.imgIdx+':'+dialogConfig.willIndex+':0:0>');
+                    var bg=Object.assign(item.data,{isDialogBg:true,w:dialogConfig.nineGridWidth || 800,h:dialogConfig.nineGridHeight || 600});
+                    var asset=findAssetByCode(dialogConfig.willIndex,dialogConfig.imgIdx);
+                    if (asset) {
+                        bg.img=groupImage(asset.url);
+                        bg.img.addEventListener('load',function(){
+                            if (!elements.includes(bg)) return;
+                            bg.w=bg.originalW=bg.img.width; bg.h=bg.originalH=bg.img.height;
+                            sizeDialogPreview(bg); canvas.width=canvasW=bg.w; canvas.height=canvasH=bg.h;
+                            updateCanvasSize(); redrawCanvasOnly();
+                        });
+                    } else { bg.name='对话框背景（缺图）'; groupPlaceholder(bg,''); }
+                    items.unshift(bg);
+                    if (dialogConfig.showCloseBtn===1 && quickImports.closeBtn?.url) {
+                        var btn=quickImports.closeBtn;
+                        items.push({name:'关闭按钮',isCloseBtn:true,x:dialogConfig.closeBtnX,y:dialogConfig.closeBtnY,
+                            w:btn.width || 24,h:btn.height || 24,img:groupImage(btn.url)});
+                    }
+                } else {
+                    resetCanvasWindowExtras();
+                    dialogConfig.willIndex='';
+                }
+                elements=items; groupDoc=doc; groupScope='';
+                var background=items.find(el=>el.isDialogBg);
+                if (background?.pcWindow) Object.assign(dialogConfig,background.pcWindow);
+                if (groupCode(dialogConfig.willIndex)!==source) throw Error('有参数无法原样还原');
+                var scene=groupScene(), width=800,height=600;
+                for (var [node,f] of scene.frames) {
+                    if (f.clip) continue;
+                    width=Math.max(width,f.x+node.w+48); height=Math.max(height,f.y+node.h+48);
+                }
+                if (background) { width=background.w;height=background.h; }
+                if (!validDialogPreviewSize(width,height)) throw Error('面板范围过大，请先拆分界面');
+                groupAccepted=source; groupIssue=''; _lastCodeSnapshot=source;
+                var out=document.getElementById('codeOutput');
+                out.value=source;
+                document.getElementById('willIndex').value=dialogConfig.willIndex;
+                selectCanvasOnly(-1);
+                canvas.width=canvasW=width; canvas.height=canvasH=height; zoom=1;
+                clearCanvasProtectionHint(); updateCanvasSize(); updatePropsPanel(); redrawCanvasOnly();
+                if (items.some(el=>el.isEffect)) startEffectAnimation();
+                persistEditorState(true);
+                if (!_applyingRemote) postFullCanvasState();
+                if (doc.locked) showToast('已保留动态输出或附带说明，可修改坐标和属性，结构已锁定。');
+                return true;
+            } catch(error) {
+                elements=previous.elements; groupDoc=previous.groupDoc; groupScope=previous.groupScope;
+                selectedIdx=previous.selectedIdx; selectedIndices=previous.selectedIndices;
+                Object.assign(dialogConfig,previous.config);
+                groupAccepted=null; groupIssue=error.message;
+                preserveCanvasSource();
+                return false;
+            }
+        }
 
-        // 平面画布不能重建父子归属和事件。拦住整组，防止只回写其中能识别的控件。
+        // 仅允许已完整导入且未被代码区新输入替换的容器草稿回写。
         function complexCanvasSource(source) {
+            if (source && source===protectedFlatSource) return true;
+            if (groupSyntax(source)) return !approvedGroupSource(source);
             return !!source && (/<&?(?:layout|listview|newline|full|oninit|onclick|useritem|monster|imgcountdown)(?=[:|>])/i.test(source) ||
                 /<&?[a-z][a-z0-9]*:(?!#[a-z]*\d+(?:~#?[a-z]*\d+)+:)(?:~#|#[^:\r\n>]*~)/i.test(source) ||
                 /\$ATTACHWINDOW:|^\s*(?:UPDATENPCCOMPONENTS|ADDCLIENTCONTROL|SETNPCOPTIONS|ADDBUTTONEX|#IFCOUNT)\b/im.test(source));
@@ -6590,7 +8490,7 @@
 
         function preserveCanvasSource() {
             cancelPendingCanvasCode();
-            var message = '此脚本含复杂控件或事件，已暂停画布回写。请在脚本中按 Ctrl+F12 预览。' +
+            var message = (groupIssue ? groupIssue+'。' : '此脚本含复杂控件或事件。')+'已暂停画布回写，请在脚本中按 Ctrl+F12 预览。' +
                 (_linkedEditorPath ? '请在源文件中修改，或断开联动后编辑副本。' : '清空代码区或换成独立控件代码可恢复画布同步。');
             var hint = document.getElementById('canvasCodeHint');
             if (hint) { hint.hidden = false; hint.textContent = message; hint.dataset.protectedDraft = '1'; }
@@ -6991,10 +8891,11 @@
         }
 
         function missingCanvasWill(will) {
+            if (groupMode() && currentEngine==='996pc') return false;
             if (will && !/^\d+$/.test(will)) return true;
             if (/^\d+$/.test(will)) return false;
             return elements.some(function(el) {
-                return !el.canvasTag?.raw && !el.isText && !el.isCountdown && !el.isInputText && !el.isInputNum &&
+                return !el.boxType && !el.isGroupToken && !el.canvasTag?.raw && !el.isText && !el.isCountdown && !el.isInputText && !el.isInputNum &&
                     !el.isEquipFrame && !el.isCloseBtn && !/^\d+$/.test(el.willIdx);
             });
         }
@@ -7209,6 +9110,7 @@
         function generateCodeSilent(willIndex) {
             if (!engCfg().supportsCodeGeneration) return null;
             if (elements.length === 0 || missingCanvasWill(willIndex)) return null;
+            if (groupMode()) return tryGroupCode(willIndex);
 
             var codes = [];
             var dialogCode = '';
@@ -7268,6 +9170,7 @@
 
                 // 代码清空时清空画布
                 if (!codeText) {
+                    resetGroups();
                     if (elements.length > 0) {
                         _syncLock = true;
                         elements = [];
@@ -7275,7 +9178,7 @@
                         selectedIndices = [];
                         _lastCodeSnapshot = '';
                         updatePropsPanel();
-                        ctx.clearRect(0, 0, canvasW, canvasH);
+                        redrawCanvasOnly();
                         _syncLock = false;
                     }
                     return;
@@ -7288,7 +9191,7 @@
                 _lastCodeSnapshot = codeText;
 
                 // 调用解析函数（静默版）
-                parseCodeToCanvasSilent(codeText);
+                parseCodeToCanvasSilent(groupSyntax(codeText)?codeOutput.value:codeText);
 
                 _syncLock = false;
             }, 800);
@@ -7297,6 +9200,7 @@
         // 静默版parseCodeToCanvas，不弹toast
         function parseCodeToCanvasSilent(codeText) {
             if (!codeText) return;
+            if (groupSyntax(codeText)) return importGroupSource(codeText);
             cancelPendingCanvasCode();
             if (complexCanvasSource(codeText)) return preserveCanvasSource();
             if (unsupportedWindow(codeText)) { showToast('此窗口使用动态参数或其他引擎写法，已保留原稿。'); return; }
@@ -7304,6 +9208,8 @@
                 showToast('已保留 LoadingBar 源码。请在 996PC 进度条设置中单独编辑新面板语句。');
                 return;
             }
+            resetGroups();
+            var serial=groupImportSerial;
             var oldElements = elements;
             elements = [];
             selectedIdx = -1;
@@ -7385,7 +9291,10 @@
             }
 
             if (pendingElements.length === 0) {
-                elements = oldElements; // 解析失败时恢复原状
+                elements = oldElements;
+                protectedFlatSource=document.getElementById('codeOutput').value || null;
+                groupIssue='未识别到独立控件，保留代码区内容';
+                preserveCanvasSource();
                 return;
             }
 
@@ -7458,7 +9367,7 @@
             });
 
             function finSync() {
-                if (hasProtectedCanvasDraft()) return;
+                if (serial!==groupImportSerial || hasProtectedCanvasDraft()) return;
                 if (!hasDialog) resetCanvasWindowExtras();
                 elements = [];
                 for (var i = 0; i < loadedElements.length; i++) {
@@ -7498,7 +9407,11 @@
                 if (hasEffect) startEffectAnimation();
                 selectedIdx = -1;
                 updatePropsPanel();
-                // 与手动编辑共用绘制顺序，不触发反向同步。
+                // 自动输入后记录当前画布的规范输出。只改 WIL、重新聚焦或恢复草稿时，
+                // 如果生成结果没有变化，保留用户原有的大小写和坐标位数。
+                if (_lastCodeSnapshot===codeText && !missingCanvasWill(willIndex)) {
+                    _lastCodeSnapshot=generateCodeSilent(willIndex) ?? codeText;
+                }
                 redrawCanvasOnly();
                 persistEditorState();
             }
@@ -7509,9 +9422,11 @@
             var codeOutput = document.getElementById('codeOutput');
             if (codeOutput) {
                 codeOutput.addEventListener('input', function() {
+                    groupImportSerial++;
+                    protectedFlatSource=null;
                     if (!complexCanvasSource(codeOutput.value)) clearCanvasProtectionHint();
-                    persistEditorState(true);
                     syncCodeToCanvas();
+                    persistEditorState(true);
                 });
             }
             var willInput = document.getElementById('willIndex');
@@ -7686,7 +9601,10 @@
                     zoom: zoom, dialogConfig: Object.assign({}, dialogConfig), currentEngine: currentEngine,
                     selectedIdx: selectedIdx, selectedIndices: selectedIndices.slice(),
                     codeText: code ? code.value : '', willIndexText: will ? will.value : '',
-                    lastCodeSnapshot: _lastCodeSnapshot, codeAreaVisible: _codeAreaVisible
+                    lastCodeSnapshot: _lastCodeSnapshot, codeAreaVisible: _codeAreaVisible,
+                    showElementFrames:frameToggle.checked,
+                    groupDoc, groupScope, groupAccepted:groupAccepted!==null && groupAccepted===code?.value,
+                    pendingParse:!!_codeToCanvasTimer, protectedFlat:!!code?.value && code.value===protectedFlatSource
                 };
                 var json = JSON.stringify(snapshot);
                 if (json === _lastEditorStateJson) return;
@@ -7722,6 +9640,13 @@
                 updateEngineCompatibilityUi();
                 document.getElementById('willIndex').value = typeof snapshot.willIndexText === 'string'
                     ? snapshot.willIndexText : String(dialogConfig.willIndex || '');
+                if (snapshot.groupDoc) {
+                    try { validateGroups(snapshot.elements,currentEngine); } catch (_) { return false; }
+                }
+                resetGroups();
+                groupDoc=snapshot.groupDoc || null;
+                groupScope=snapshot.groupScope || '';
+                groupAccepted=snapshot.groupAccepted?snapshot.codeText:null;
                 deserializeAndApplyElements(snapshot.elements);
                 selectedIdx = Number.isInteger(snapshot.selectedIdx) && snapshot.selectedIdx >= 0 && snapshot.selectedIdx < elements.length
                     ? snapshot.selectedIdx : -1;
@@ -7731,7 +9656,10 @@
                 var code = document.getElementById('codeOutput');
                 code.value = typeof snapshot.codeText === 'string' ? snapshot.codeText : '';
                 _lastCodeSnapshot = typeof snapshot.lastCodeSnapshot === 'string' ? snapshot.lastCodeSnapshot : code.value;
+                frameToggle.checked=snapshot.showElementFrames!==false;
                 if (typeof snapshot.codeAreaVisible === 'boolean' && snapshot.codeAreaVisible !== _codeAreaVisible) toggleCodeArea();
+                protectedFlatSource=snapshot.protectedFlat?code.value:null;
+                if (snapshot.pendingParse) syncCodeToCanvas();
                 updateCanvasSize(); updatePropsPanel(); redrawCanvasOnly();
                 return true;
             } finally { _restoringEditorState = false; }
@@ -7769,8 +9697,20 @@
                         el[key] = s[key];
                     }
                 }
+                // 接入单独的滚动条字段前，旧版 996PC 草稿只在原文中保存了这些参数。
+                if (isList(el) && !el.pcSkin && el.containerMeta?.pc) {
+                    var parts=el.containerMeta.parts;
+                    el.pcSkin=pcSkinKeys.map(key=>{
+                        var pair=parts.find(p=>p.split('=',1)[0].trim().toLowerCase()===key.toLowerCase());
+                        var value=pair?pair.slice(pair.indexOf('=')+1).trim():'';
+                        el.containerMeta.before[key]=value;
+                        return value;
+                    });
+                }
                 // 重建img对象
-                if (el.isText && typeof renderTextToCanvas === 'function') {
+                if (el.boxType) {
+                    el.img=null;
+                } else if (el.isText && typeof renderTextToCanvas === 'function') {
                     var result = renderTextToCanvas(el.textContent || '文字', el.textColor, el.textScript || '', el.textFont || '宋体', el.textSize || 12, el.textBold || false);
                     el.img = restoreImage(result.canvas.toDataURL(), el);
                 } else {
@@ -7816,6 +9756,7 @@
                 _vscode.postMessage({
                     type: 'syncElements',
                     elements: elements.map(serializeElement),
+                    groupDoc: groupDoc, groupScope: groupScope,
                     canvasW: canvasW,
                     canvasH: canvasH,
                     dialogConfig: dialogConfig

@@ -18,8 +18,11 @@ import { decodeTextFile, encodeTextFile } from './text';
 import { isBinarySpreadsheet, parseScriptTableData } from './table-data';
 import { openXlsTable } from './xls-table';
 import { resolveWorkspaceDatabaseSource } from './database-source';
+import { parseMerchantText } from './map-entities';
+import { isStaticMapInfoEntry, parseMapInfoLine } from './map-preview';
 
 type IniSections = Map<string, Map<string, string[]>>;
+type EquipmentSlot = { key: string; label: string };
 
 interface SqlStatement {
   bind(values?: unknown[]): boolean;
@@ -55,6 +58,13 @@ interface CachedDatabaseSources {
 interface CachedValue<T> {
   stamp: string;
   value: T | undefined;
+}
+
+export interface ScriptPreviewDataOptions extends NestedVariableAnalysisOptions {
+  resolvePreviewMapValues?: () => Readonly<Record<string, string>>;
+  resolvePreviewConfigValues?: NestedVariableAnalysisOptions['resolveConfigValues'];
+  resolvePreviewFileCsvData?: NestedVariableAnalysisOptions['resolvePreviewCsvData'];
+  resolvePreviewRandomList?: NestedVariableAnalysisOptions['resolveListData'];
 }
 
 export class ScriptDataResolver {
@@ -109,18 +119,73 @@ export class ScriptDataResolver {
     this.databases.set(key, { stamp, sources, equipmentCatalogComplete, equipmentMatches: new Map() });
   }
 
-  optionsFor(sourceFile: string, engine?: EngineId): NestedVariableAnalysisOptions {
+  optionsFor(sourceFile: string, engine?: EngineId): ScriptPreviewDataOptions {
+    // A model build can reach the same equipment checks from many labels.
+    // Never retain a previous build's !Setup.txt, including negative results.
+    const slots = new Map<string, EquipmentSlot | undefined>();
+    const configs = new Map<string, IniSections | undefined>();
+    let customSlots: Map<string, string[]> | null | undefined;
+    const custom = () => {
+      if (customSlots === undefined) customSlots = this.previewCustomSlots(sourceFile);
+      return customSlots;
+    };
     return {
       resolvePreviewGlobalValues: () => this.resolvePreviewGlobalValues(sourceFile, engine),
-      resolvePreviewEquipmentSlot: itemName => this.resolvePreviewEquipmentSlot(sourceFile, itemName, engine),
+      resolvePreviewMapValues: () => this.previewMerchantMap(sourceFile, engine),
+      resolvePreviewConfigValues: request => {
+        if (engine !== 'GOM') return;
+        const extension = path.extname(request.path).toLowerCase();
+        if (extension !== '.ini' && extension !== '.txt') return;
+        const key = request.path;
+        if (!configs.has(key)) {
+          if (configs.size >= 32) return;
+          const text = this.readPreviewText(sourceFile, key, extension === '.ini' ? 'ini' : 'txt', 1024 * 1024);
+          configs.set(key, text === undefined ? undefined : parseIniSections(text));
+        }
+        const values = configs.get(key)?.get(request.section.trim().toUpperCase())?.get(request.key.trim().toUpperCase());
+        return values?.length === 1 ? { values, complete: true } : undefined;
+      },
+      resolvePreviewEquipmentSlot: itemName => {
+        if (!slots.has(itemName)) slots.set(itemName, this.resolvePreviewEquipmentSlot(sourceFile, itemName, custom, engine));
+        return slots.get(itemName);
+      },
       resolvePreviewEquipmentMatches: pattern => this.resolvePreviewEquipmentMatches(sourceFile, pattern, engine),
       resolveConfigValues: request => this.resolveConfig(sourceFile, request),
       resolveTableData: request => this.resolveTable(sourceFile, request),
       resolvePreviewExcelData: request => this.resolvePreviewExcel(sourceFile, request, engine),
       resolvePreviewCsvData: request => this.resolvePreviewCsv(sourceFile, request, engine),
+      resolvePreviewFileCsvData: request => this.resolvePreviewCsv(sourceFile, request, engine),
+      resolvePreviewRandomList: request => this.resolvePreviewRandomList(sourceFile, request, engine),
       resolveListData: request => this.resolveList(sourceFile, request),
       resolveDatabaseField: request => this.resolveDatabaseField(sourceFile, request, engine),
     };
+  }
+
+  /** The forwarding merchant, not the library label, determines the NPC's
+   * initial map. Require a full script path and an unambiguous map header. */
+  private previewMerchantMap(sourceFile: string, engine?: EngineId): Readonly<Record<string, string>> {
+    if (engine !== 'GOM' || /^[\\/]{2}/.test(sourceFile)) return {};
+    const root = findAncestorDirectory(path.resolve(sourceFile), 'Envir');
+    if (!root || !insidePreviewRoot(path.join(root, 'Market_Def'), sourceFile)) return {};
+    const merchant = this.readPreviewText(sourceFile, path.join(root, 'MerChant.txt'), 'txt', 2 * 1024 * 1024);
+    if (!merchant) return {};
+    const matches = new Set<string>();
+    const relative = path.relative(path.join(root, 'Market_Def'), sourceFile).replace(/\\/g, '/').toUpperCase();
+    for (const npc of parseMerchantText(merchant)) {
+      const script = npc.scriptRef.replace(/\\/g, '/').replace(/\.txt$/i, '');
+      const id = npc.mapName.replace(/^\$/, '');
+      if (!id || /[\\/:*?"<>|\[\];\x00-\x1f]/.test(id)) continue;
+      if (`${script}-${id}.txt`.toUpperCase() === relative) matches.add(id);
+    }
+    if (matches.size !== 1) return {};
+    const map = [...matches][0];
+    const info = this.readPreviewText(sourceFile, path.join(root, 'MapInfo.txt'), 'txt', 4 * 1024 * 1024);
+    if (!info) return { MAP: map };
+    const entries = info.split(/\r?\n|\r/).map((line, i) => parseMapInfoLine(line, i + 1))
+      .filter(row => row?.entry.mapId.toUpperCase() === map.toUpperCase());
+    const row = entries.length === 1 ? entries[0] : undefined;
+    return row?.nameSpan && isStaticMapInfoEntry(row.entry)
+      ? { MAP: map, MAPTITLE: row.entry.name, MAPNAME: row.entry.name } : { MAP: map };
   }
 
   private resolvePreviewGlobalValues(sourceFile: string, engine?: EngineId): Readonly<Record<string, string>> {
@@ -193,7 +258,23 @@ export class ScriptDataResolver {
     return [...matches].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }));
   }
 
-  private resolvePreviewEquipmentSlot(sourceFile: string, itemName: string, engine?: EngineId): { key: string; label: string } | undefined {
+  private previewCustomSlots(sourceFile: string): Map<string, string[]> | null {
+    const envir = findAncestorDirectory(path.resolve(sourceFile), 'Envir');
+    if (!envir || /^[\\/]{2}/.test(sourceFile)) return null;
+    const server = path.dirname(envir), file = path.join(server, '!Setup.txt');
+    if (!fs.existsSync(file)) return new Map();
+    if (!hasOnlyRealPreviewComponents(server, file)) return null;
+    try {
+      const before = fs.statSync(file);
+      if (before.size > 2 * 1024 * 1024 || before.nlink !== 1) return null;
+      const bytes = fs.readFileSync(file);
+      if (!samePreviewFileSnapshot(before, fs.statSync(file))) return null;
+      return parseIniSections(decodeTextFile(bytes).text).get('CUSTUSERITEM') ?? new Map();
+    } catch { return null; }
+  }
+
+  private resolvePreviewEquipmentSlot(sourceFile: string, itemName: string,
+    custom: () => Map<string, string[]> | null, engine?: EngineId): EquipmentSlot | undefined {
     if (engine !== 'GOM' && engine !== 'GEE') return undefined;
     const envirRoot = findAncestorDirectory(sourceFile, 'Envir');
     if (!envirRoot) return undefined;
@@ -232,24 +313,13 @@ export class ScriptDataResolver {
     ];
     const candidates = singleSlots.filter(([modes]) => modes.includes(mode)).map(([,slot,label]) => ({slot,label}));
     if (mode >= 100 && mode <= 111) candidates.push({slot:mode - 70,label:`首饰盒 ${mode - 99}`});
-    const envir = findAncestorDirectory(path.resolve(sourceFile), 'Envir');
-    if (!envir || /^[\\/]{2}/.test(sourceFile)) return undefined;
-    const server = path.dirname(envir), file = path.join(server, '!Setup.txt');
-    if (fs.existsSync(file)) {
-      if (!hasOnlyRealPreviewComponents(server, file)) return undefined;
-      try {
-        const before = fs.statSync(file);
-        if (before.size > 2 * 1024 * 1024) return undefined;
-        const bytes = fs.readFileSync(file);
-        if (!samePreviewFileSnapshot(before, fs.statSync(file))) return undefined;
-        const section = parseIniSections(decodeTextFile(bytes).text).get('CUSTUSERITEM');
-        for (const [key, values] of section || []) {
-          const match = /^WHERE(\d+)$/.exec(key);
-          if (!match || Number(match[1]) >= 50) continue;
-          if (values.length !== 1) { if (values.includes(raw)) return undefined; continue; }
-          if (/^\d+$/.test(values[0]) && Number(values[0]) === mode) candidates.push({slot:71 + Number(match[1]),label:`自定义装备 ${Number(match[1]) + 1}`});
-        }
-      } catch { return undefined; }
+    const section = custom();
+    if (!section) return undefined;
+    for (const [key, values] of section) {
+      const match = /^WHERE(\d+)$/.exec(key);
+      if (!match || Number(match[1]) >= 50) continue;
+      if (values.length !== 1) { if (values.includes(raw)) return undefined; continue; }
+      if (/^\d+$/.test(values[0]) && Number(values[0]) === mode) candidates.push({slot:71 + Number(match[1]),label:`自定义装备 ${Number(match[1]) + 1}`});
     }
     // Paired rings/bracelets or custom modes allowed in multiple slots must
     // not be incorrectly made mutually exclusive merely by equal StdMode.
@@ -380,13 +450,44 @@ export class ScriptDataResolver {
     engine?: EngineId,
   ): NestedTableDataResult | undefined {
     if (engine !== 'GOM' || request.format !== 'csv') return undefined;
-    const tablePath = safePreviewTablePath(sourceFile, request.path, 'csv');
+    const text = this.readPreviewText(sourceFile, request.path, 'csv', 8 * 1024 * 1024);
+    if (text === undefined) return;
+    // Bound cell allocation before the general CSV parser creates arrays.
+    // Counting separators inside quotes is deliberately conservative.
+    let separators = 0, lineBreaks = 0;
+    for (const character of text) {
+      if (character === ',' && ++separators > 500000) return undefined;
+      if ((character === '\n' || character === '\r') && ++lineBreaks > 100000) return undefined;
+    }
+    try {
+      const rows = parseScriptTableData(text, 'csv');
+      if (rows.length > 50000 || rows.some(row => row.length > 4096)) return undefined;
+      return { rows, complete: true };
+    } catch { return; }
+  }
+
+  private resolvePreviewRandomList(sourceFile: string, request: NestedListDataRequest, engine?: EngineId): NestedListDataResult | undefined {
+    if (engine !== 'GOM') return;
+    const text = this.readPreviewText(sourceFile, request.path, 'txt', 1024 * 1024);
+    if (text === undefined) return;
+    let breaks = 0;
+    for (const character of text) if ((character === '\n' || character === '\r') && ++breaks > 40000) return;
+    const lines = text.split(/\r\n|\r|\n/);
+    if (lines.at(-1) === '') lines.pop();
+    if (lines.length > 20000 || lines.some(line => line.length > 4096)) return;
+    return { lines, complete: true };
+  }
+
+  /** Every preview uses the bounded bytes from the same handle, with no
+   * size/mtime cache that could retain a replaced CSV or candidate list. */
+  private readPreviewText(sourceFile: string, rawPath: string, extension: 'csv' | 'txt' | 'ini', maxBytes: number): string | undefined {
+    const tablePath = safePreviewTablePath(sourceFile, rawPath, extension);
     if (!tablePath) return undefined;
     let handle: number | undefined;
     try {
       handle = fs.openSync(tablePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
       const before = fs.fstatSync(handle);
-      if (!before.isFile() || before.nlink !== 1 || before.size > 8 * 1024 * 1024) return undefined;
+      if (!before.isFile() || before.nlink !== 1 || before.size > maxBytes) return undefined;
       const bytes = Buffer.alloc(before.size);
       let offset = 0;
       while (offset < bytes.length) {
@@ -396,21 +497,11 @@ export class ScriptDataResolver {
       }
       const after = fs.fstatSync(handle);
       if (!samePreviewFileSnapshot(before, after)
-        || safePreviewTablePath(sourceFile, request.path, 'csv') !== tablePath
+        || safePreviewTablePath(sourceFile, rawPath, extension) !== tablePath
         || !samePreviewFileSnapshot(after, fs.statSync(tablePath)) || isBinarySpreadsheet(bytes)) return undefined;
       const decoded = decodeTextFile(bytes);
       if (decoded.text.includes('\u0000') || !encodeTextFile(decoded.text, decoded.encoding).equals(bytes)) return undefined;
-      // Bound cell allocation before the general CSV parser creates arrays.
-      // Counting separators inside quotes is deliberately conservative.
-      let separators = 0, lineBreaks = 0;
-      for (const character of decoded.text) {
-        if (character === ',' && ++separators > 500000) return undefined;
-        if ((character === '\n' || character === '\r') && ++lineBreaks > 100000) return undefined;
-      }
-      const rows = parseScriptTableData(decoded.text, 'csv');
-      if (rows.length > 50000 || rows.some(row => row.length > 4096)) return undefined;
-      // No size/mtime cache: a new preview must not retain a replaced CSV row.
-      return { rows, complete: true };
+      return decoded.text;
     } catch {
       return undefined;
     } finally {
@@ -894,7 +985,7 @@ function hasOnlyRealPreviewComponents(root: string, target: string, directoryTar
   } catch { return false; }
 }
 
-function safePreviewTablePath(sourceFile: string, rawPath: string, extension: 'xls' | 'csv'): string | undefined {
+function safePreviewTablePath(sourceFile: string, rawPath: string, extension: 'xls' | 'csv' | 'txt' | 'ini'): string | undefined {
   if (!rawPath || /^[\\/]{2}/.test(sourceFile) || /[\u0000-\u001f]|<\$/.test(rawPath)) return undefined;
   const trimmed = rawPath.trim();
   const relativePath = /^(?:".*"|'.*')$/.test(trimmed) ? trimmed.slice(1, -1) : trimmed;

@@ -32,6 +32,8 @@ import {
   createPatchCacheSnapshot,
 } from '../utils/patch-cache';
 import { getPatchCacheRoot } from '../utils/cache-storage';
+import { assertArchiveReadCurrent, loadArchiveSummary } from '../utils/archive-index';
+import { hashArchiveFile } from '../utils/archive-status';
 import { decodeTextFile } from '../utils/text';
 import { ScriptDataResolver } from '../utils/script-data-resolver';
 import {
@@ -61,7 +63,7 @@ import {
   DialogItemDatabaseFields,
 } from '../ui-dialog/item-tooltip';
 import { reflowNpcDialogLayout } from '../ui-dialog/source-parser';
-import { resolvePreviewScriptSource, PreviewScriptSourcePurpose, PreviewScriptSourceResolution } from '../ui-dialog/preview-script-source';
+import { indexPreviewScriptSources, resolvePreviewScriptSource, PreviewScriptSourcePurpose, PreviewScriptSourceResolution } from '../ui-dialog/preview-script-source';
 import { parseNpcDialogScriptProgram, dialogProgramExecutionLocation, dialogProgramSourcesCurrent, refreshDialogProgramCoordinateLayout,
   dialogProgramEventAuthority, hasDialogProgramAuthority } from '../ui-dialog/preview-script-model';
 import { buildDialogProgramCoordinateEdits } from '../ui-dialog/preview-script-edits';
@@ -683,7 +685,16 @@ interface StoredGeeOffset {
   y: number;
 }
 
+interface PreviewPreset {
+  name: string;
+  values: Record<string, string>;
+  sample: number;
+}
+
 interface NpcDialogSession {
+  presetBusy?: boolean;
+  previewMode?: 'run' | 'layout';
+  previewSample?: number;
   automaticReload?: {
     timer?: ReturnType<typeof setTimeout>;
     pending: boolean;
@@ -727,6 +738,21 @@ interface NpcDialogWebviewMessage {
   satisfied?: boolean;
   name?: string;
   value?: string | null;
+}
+
+// Pages contain the original scene elements after branch selection. Keep
+// these objects shared, so the final layout can reuse the hydrated dimensions.
+function visibleAssets(model: NpcDialogDocumentModel): NpcDialogDocumentModel {
+  if (!model.pages) return model;
+  const elements = new Set(model.pages.flatMap(page => page.elements));
+  const backgrounds = new Set(model.pages.map(page => page.background));
+  const dialogs = new Set(model.pages.map(page => page.addDlgWindow));
+  return { ...model, scenes: model.scenes.map(scene => ({
+    ...scene,
+    elements: scene.elements.filter(element => elements.has(element)),
+    background: backgrounds.has(scene.background) ? scene.background : undefined,
+    addDlgWindow: dialogs.has(scene.addDlgWindow) ? scene.addDlgWindow : undefined,
+  })).filter(scene => scene.background || scene.addDlgWindow || scene.elements.length) };
 }
 
 export function registerNpcDialogVisualEditor(
@@ -792,9 +818,28 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
       return;
     }
 
+    // Reopening a canvas never replaces unsaved drafts with a fresh empty model.
+    const offset = document.offsetAt(editor.selection.active);
+    const label = labelAtCursor(document.getText(), offset);
+    const previous = label && this.sessions.get(document.uri.toString() + '#' + label.toUpperCase());
+    if (previous) {
+      previous.panel.reveal(previous.panel.viewColumn || vscode.ViewColumn.Beside, false);
+      previous.sourceViewColumn = editor.viewColumn;
+      if (previous.coordinateOperation) return;
+      if (previous.document !== document) {
+        this.cancelAutomaticReload(previous);
+        previous.document = document;
+        previous.conflict = true;
+        ++previous.modelRevision;
+        previous.pendingSaveDocuments?.delete(document.uri.toString());
+      }
+      if (!previous.dirty) await this.reloadSession(previous, true, !previous.conflict);
+      else if (previous.conflict) void previous.panel.webview.postMessage({type:'conflict',message:'源文件已变化，草稿已保留。请核对后重新载入'});
+      return;
+    }
     let model: NpcDialogDocumentModel;
     try {
-      model = await this.createModel(document, document.offsetAt(editor.selection.active));
+      model = await this.createModel(document, offset, label);
     } catch (error) {
       vscode.window.showWarningMessage(errorMessage(error));
       return;
@@ -803,7 +848,6 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
     const existing = this.sessions.get(key);
     if (existing) {
       existing.panel.reveal(existing.panel.viewColumn || vscode.ViewColumn.Beside, false);
-      await this.postModel(existing);
       return;
     }
 
@@ -862,18 +906,20 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
     conditionStates?: Readonly<Record<string, boolean>>,
     previewValues: Readonly<Record<string, string>> = {},
     previewCall?: import('../ui-dialog/variable-resolver').DialogPreviewCall,
-    previewPath: readonly import('../ui-dialog/variable-resolver').DialogPreviewCall[] = []
+    previewPath: readonly import('../ui-dialog/variable-resolver').DialogPreviewCall[] = [],
+    previewMode: 'run' | 'layout' = 'run',
+    previewSample = 0
   ): Promise<NpcDialogDocumentModel> {
     if (!this.staticLanguage) throw new Error('界面语句目录尚未加载');
     const engine = normalizeEngineId(
-      vscode.workspace.getConfiguration('boo').get<string>('engine', 'GOM')
+      vscode.workspace.getConfiguration('boo', document.uri).get<string>('engine', 'GOM')
     );
     await this.scriptDataResolver.prepareFor(document.fileName, engine);
+    if (!liveDocument(document)) throw new Error('源文件已关闭，请重新打开源码');
     const definition = getEngineDefinition(engine);
     const text = document.getText();
-    const labelOffset = functionLabel
-      ? findFunctionLabelOffset(text, functionLabel) ?? cursorOffset
-      : cursorOffset;
+    const labelOffset = functionLabel ? findFunctionLabelOffset(text, functionLabel) : cursorOffset;
+    if (labelOffset === undefined) throw new Error('当前函数已删除、重命名或重名，请重新选择预览函数');
     const offsets = this.dialogOffsets(document, engine);
     const catalog = buildDialogStatementCatalog(this.staticLanguage, engine);
     const workspaceRoot = workspaceRootForDocument(document);
@@ -882,7 +928,9 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
       : { status: 'missing', candidateFilePaths: [] } as AddDlgCompanionResolution;
     const source = { uri: document.uri.toString(), fileName: path.basename(document.fileName),
       filePath: document.fileName, documentVersion: document.version, text };
-    return parseNpcDialogScriptProgram(source, {
+    const model = parseNpcDialogScriptProgram(source, {
+      previewMode,
+      previewSample,
       uri: document.uri.toString(),
       fileName: path.basename(document.fileName),
       filePath: document.fileName,
@@ -897,20 +945,33 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
       previewCall,
       previewPath,
       dataOptions: this.scriptDataResolver.optionsFor(document.fileName, engine),
-    }, companion, (rawPath, purpose) => this.resolveScriptSource(document, rawPath, purpose));
+    }, companion, this.scriptSourceResolver(document));
+    if (functionLabel && model.functionLabel.toUpperCase() !== functionLabel.toUpperCase()) throw new Error('源码函数位置已改变，请重新选择');
+    model.previewMode = previewMode;
+    model.previewSample = previewSample;
+    return model;
   }
 
-  private resolveScriptSource(document: vscode.TextDocument, rawPath: string, purpose?: PreviewScriptSourcePurpose): PreviewScriptSourceResolution {
+  private scriptSourceResolver(document: vscode.TextDocument): (rawPath: string, purpose?: PreviewScriptSourcePurpose) => PreviewScriptSourceResolution {
     const root = workspaceRootForDocument(document);
-    if (!root) return {status: 'blocked', candidateFilePaths: [], message: '跨文件 CALL 需要明确的本地工作区'};
-    const openSources = (vscode.workspace.textDocuments || []).filter(item => item.uri.scheme === 'file')
-      .map(item => ({uri: item.uri.toString(), filePath: item.fileName, fileName: path.basename(item.fileName),
-        documentVersion: item.version, text: item.getText()}));
-    return resolvePreviewScriptSource(root, rawPath, openSources, purpose);
+    if (!root) return () => ({status: 'blocked', candidateFilePaths: [], message: '跨文件 CALL 需要明确的本地工作区'});
+    // Only a matching dependency needs its buffer. Recreate this lazy view at
+    // every validation boundary so an intervening editor change stays visible.
+    const openSources = vscode.workspace.textDocuments.filter(item => !item.isClosed && item.uri.scheme === 'file')
+      .map(item => {
+        let text: string | undefined;
+        return {uri: item.uri.toString(), filePath: item.fileName, fileName: path.basename(item.fileName),
+          documentVersion: item.version, get text() { return text ??= item.getText(); }};
+      });
+    let lookup: ReturnType<typeof indexPreviewScriptSources> | undefined;
+    return (rawPath, purpose) => resolvePreviewScriptSource(root, rawPath,
+      lookup ??= indexPreviewScriptSources(openSources), purpose);
   }
 
   private programSourcesCurrent(session: NpcDialogSession, model = session.model): boolean {
-    if (dialogProgramSourcesCurrent(model, (rawPath, purpose) => this.resolveScriptSource(session.document, rawPath, purpose))) return true;
+    if (liveDocument(session.document) && session.document.uri.toString() === model.uri
+      && session.document.version === model.documentVersion
+      && dialogProgramSourcesCurrent(model, this.scriptSourceResolver(session.document))) return true;
     session.conflict = true;
     void session.panel.webview.postMessage({type: 'conflict', message: '外部 CALL 源码或候选路径已变化，请重新载入后继续'});
     return false;
@@ -997,9 +1058,13 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
         case 'apply':
         case 'save':
           if (session.coordinateOperation || !this.coordinateMessageCurrent(session, message)) return;
+          if (session.model.previewMode === 'run' && message.changes?.length) {
+            void session.panel.webview.postMessage({type:'operationError', message:'请在布局模式编辑坐标'});
+            return;
+          }
           session.coordinateOperation = true;
           try { await this.applyChanges(session, message.changes || [], message.type === 'save'); }
-          finally { session.coordinateOperation = false; }
+          finally { this.updateSessionState(session, { coordinateOperation: false }); }
           return;
         case 'locate':
           await this.locateElement(session, String(message.elementId || ''));
@@ -1114,6 +1179,31 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
           await this.reloadSession(session, false, true, target?.id);
           return;
         }
+        case 'previewMode':
+        case 'previewReroll':
+        case 'presetLoad':
+        case 'presetSave':
+        case 'presetDelete': {
+          if (session.coordinateOperation || session.presetBusy || !this.previewDraftSourcesCurrent(session)) return;
+          if (message.type === 'previewMode') {
+            if (message.value !== 'layout' && message.value !== 'run' || message.value === session.model.previewMode) return;
+            if (session.dirty) {
+              void session.panel.webview.postMessage({type: 'operationError', message: '请先应用或撤销坐标草稿，再切换模式'});
+              return;
+            }
+            session.previewMode = message.value;
+            await this.reloadSession(session, false, true);
+          } else if (message.type === 'previewReroll') {
+            if (!session.model.hasRandomSamples) return;
+            session.previewSample = ((session.previewSample || 0) + 1) % 2147483647;
+            await this.reloadSession(session, false, true);
+          } else {
+            session.presetBusy = true;
+            try { await this.changePreset(session, message); }
+            finally { this.updateSessionState(session, { presetBusy: false }); }
+          }
+          return;
+        }
         case 'previewInput': {
           if (session.coordinateOperation) return;
           if (!this.previewDraftSourcesCurrent(session)) return;
@@ -1140,14 +1230,13 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
 
   private coordinateMessageCurrent(session: NpcDialogSession, message: NpcDialogWebviewMessage): boolean {
     const published = session.publishedPreview;
-    // Legacy single-document test/host callers may omit revision; cross-file
-    // models always require the revision that the user actually saw.
-    const needsRevision = Boolean(session.model.scriptSourceCandidateFilePaths?.length);
-    const current = (!published || published.model === session.model)
-      && (message.previewRevision === (published?.revision ?? session.modelRevision)
-        || (!needsRevision && message.previewRevision === undefined));
-    if (!current) void session.panel.webview.postMessage({type:'operationError',message:'画布版本已更新，请等待最新画布后重新应用坐标'});
-    return current;
+    const current = published && published.model === session.model
+      && message.previewRevision === published.revision && published.revision === session.modelRevision;
+    if (!current || !liveDocument(session.document)) {
+      void session.panel.webview.postMessage({type:'operationError',message:'画布版本已更新，请等待最新画布后重新应用坐标'});
+      return false;
+    }
+    return true;
   }
 
   private async applyChanges(
@@ -1164,7 +1253,9 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
       });
       return;
     }
-    const plans = buildDialogProgramCoordinateEdits(session.document.getText(), session.model, changes);
+    const displayed = session.model;
+    const revision = session.modelRevision;
+    const plans = buildDialogProgramCoordinateEdits(session.document.getText(), displayed, changes);
     const targets: Array<{document: vscode.TextDocument; version: number; text: string;
       plan: typeof plans[number]}> = [];
     for (const plan of plans) {
@@ -1181,7 +1272,8 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
     // Opening later files can yield to editor events. Revalidate the entire set
     // before constructing one all-text WorkspaceEdit; never partially apply.
     if (!this.previewDraftSourcesCurrent(session)) return;
-    if (targets.some(target => target.document.version !== target.version || target.document.getText() !== target.text)) {
+    if (displayed !== session.model || revision !== session.modelRevision || this.sessions.get(session.key) !== session
+      || targets.some(target => !liveDocument(target.document) || target.document.version !== target.version || target.document.getText() !== target.text)) {
       session.conflict = true;
       void session.panel.webview.postMessage({type:'conflict',message:'准备多文件坐标修改期间，目标文档发生变化；整批未应用，请重新载入'});
       return;
@@ -1216,8 +1308,16 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
       if (save) {
         const pending = new Map(session.pendingSaveDocuments);
         pending.set(session.document.uri.toString(), session.document);
-        for (const document of pending.values()) session.applyingSourceUris.add(document.uri.toString());
+        const versions = new Map<vscode.TextDocument, number>();
+        for (const document of pending.values()) {
+          if (!liveDocument(document)) throw new Error('保存目标已关闭或被替换，请核对编辑器缓冲区');
+          versions.set(document, document.version);
+          session.applyingSourceUris.add(document.uri.toString());
+        }
         for (const [key, document] of pending) {
+          if (!liveDocument(document) || versions.get(document) !== document.version) {
+            throw new Error('保存期间目标文档发生变化，请核对编辑器缓冲区');
+          }
           if (!(await document.save())) throw new Error(`文件保存失败：${document.fileName}`);
           savedPaths.push(document.fileName);
           session.pendingSaveDocuments?.delete(key);
@@ -1225,16 +1325,15 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
       }
     } catch (error) {
       if (appliedToBuffers || savedPaths.length) {
-        session.conflict = true;
+        this.updateSessionState(session, { conflict: true });
         void session.panel.webview.postMessage({type:'conflict',message:'坐标已写入部分或全部编辑器缓冲区，但后续操作未完成。请核对文件并重新载入，不要重复应用旧草稿'});
       }
       throw new Error(`${errorMessage(error)}${savedPaths.length ? `；已保存：${savedPaths.join('、')}` : ''}${appliedToBuffers ? '；坐标修改保留在编辑器中，未保存文件仍需保存或撤销' : ''}`);
     } finally {
-      session.applyingSourceUris = undefined;
-      this.updateSessionState(session, { applying: false });
+      this.updateSessionState(session, { applying: false, applyingSourceUris: undefined });
     }
     if (!this.updateSessionState(session, { dirty: false, conflict: false })) return;
-    await this.reloadSession(session, false);
+    await this.reloadSession(session, false, false, undefined, false, true);
     void session.panel.webview.postMessage({
       type: 'operationComplete',
       message: save
@@ -1276,11 +1375,76 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
   }
 
 
+  private presetKey(session: NpcDialogSession): string {
+    const {engine, uri, functionLabel} = session.model;
+    return 'boo.dialog.presets.' + JSON.stringify([engine, uri, functionLabel.toUpperCase()]);
+  }
+
+  private readPresets(session: NpcDialogSession): PreviewPreset[] {
+    const entries = this.context.workspaceState.get<PreviewPreset[]>(this.presetKey(session));
+    return Array.isArray(entries) ? entries.filter(entry =>
+      typeof entry?.name === 'string' && entry.name.length <= 32 && entry.values
+      && typeof entry.values === 'object' && !Array.isArray(entry.values)
+      && Number.isSafeInteger(entry.sample) && entry.sample >= 0 && entry.sample < 2147483647
+    ).slice(0, 20) : [];
+  }
+
+  private async changePreset(session: NpcDialogSession, message: NpcDialogWebviewMessage): Promise<void> {
+    const name = typeof message.name === 'string' ? message.name.trim() : '';
+    if (!name || name.length > 32 || /[\x00-\x1f]/u.test(name)) throw new Error('请输入 1–32 字的方案名');
+    const entries = this.readPresets(session);
+    const index = entries.findIndex(entry => entry.name === name);
+    if (message.type === 'presetLoad') {
+      if (index < 0) return;
+      const {values, sample} = entries[index];
+      const revision = session.modelRevision;
+      const resolveSlot = this.scriptDataResolver.optionsFor(session.document.fileName, session.model.engine).resolvePreviewEquipmentSlot;
+      // Re-evaluate the input contract after gates change. A preset never
+      // grants an arbitrary name, file, asset reference or runtime event.
+      const pending = new Map(Object.entries(values));
+      let restored: Record<string, string> = {};
+      for (let pass = 0; pending.size && pass < 6; ++pass) {
+        const probe = await this.createModel(session.document, session.model.functionStart, session.model.functionLabel,
+          session.previewConditions, restored, session.previewCall, session.previewPath, session.previewMode, sample);
+        if (revision !== session.modelRevision || !this.previewDraftSourcesCurrent(session)) return;
+        const inputs = probe.previewInputs || [];
+        const before = pending.size;
+        for (const input of inputs) {
+          const value = pending.get(input.name);
+          if (typeof value !== 'string' || !validPreviewValue(input, value)) continue;
+          restored = applyPreviewInputValue(inputs, restored, input, value, resolveSlot);
+          pending.delete(input.name);
+        }
+        if (pending.size === before) break;
+      }
+      session.previewValues = restored;
+      session.previewSample = sample;
+      await this.reloadSession(session, false, true);
+      if (pending.size) void session.panel.webview.postMessage({
+        type: 'operationComplete', message: `已跳过 ${pending.size} 个不适用的输入`,
+      });
+      return;
+    }
+    if (message.type === 'presetSave') {
+      const record = {name, values: {...session.previewValues}, sample: session.previewSample || 0};
+      if (index < 0 && entries.length >= 20) throw new Error('每个函数最多 20 个方案');
+      if (JSON.stringify(record).length > 65536) throw new Error('方案数据过大，请减少输入内容');
+      entries.splice(index < 0 ? entries.length : index, index < 0 ? 0 : 1, record);
+    } else if (index >= 0) entries.splice(index, 1);
+    else return;
+    await this.context.workspaceState.update(this.presetKey(session), entries.length ? entries : undefined);
+    void session.panel.webview.postMessage({
+      type: 'presets', names: entries.map(entry => entry.name),
+      selected: message.type === 'presetSave' ? name : '',
+    });
+  }
+
   private async resetPreview(session: NpcDialogSession): Promise<void> {
     if (!this.previewDraftSourcesCurrent(session)) return;
     session.previewPath = [];
     session.previewCall = undefined;
     session.previewValues = {};
+    session.previewSample = 0;
     session.previewConditions = Object.fromEntries(
       session.model.conditionGroups.map(group => [group.id, false])
     );
@@ -1301,10 +1465,20 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
     userInitiated: boolean,
     preserveDrafts = false,
     navigatePageId?: string,
-    automatic = false
+    automatic = false,
+    keepNavigation = preserveDrafts
   ): Promise<void> {
     // Explicit actions stay immediate and consume any queued source refresh.
     if (!automatic) this.cancelAutomaticReload(session);
+    if (!liveDocument(session.document)) {
+      const reopened = vscode.workspace.textDocuments.find(doc => !doc.isClosed && doc.uri.toString() === session.model.uri);
+      if (!reopened || !userInitiated) {
+        session.conflict = true;
+        void session.panel.webview.postMessage({type:'conflict',message:'源文件已关闭，请先重新打开源码'});
+        return;
+      }
+      session.document = reopened;
+    }
     if (preserveDrafts && !this.previewDraftSourcesCurrent(session)) return;
     const revision = ++session.modelRevision;
     const previewConditions = { ...session.previewConditions };
@@ -1315,8 +1489,10 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
         session.model.functionLabel,
         previewConditions,
         { ...session.previewValues },
-        preserveDrafts ? session.previewCall : undefined,
-        preserveDrafts ? session.previewPath : []
+        keepNavigation ? session.previewCall : undefined,
+        keepNavigation ? session.previewPath : [],
+        session.previewMode,
+        session.previewSample
       );
       if (revision !== session.modelRevision) return;
       const pathTruncated = (session.previewPath?.length || 0) > (model.previewNavigation?.calls.length || 0);
@@ -1331,7 +1507,7 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
         conflict: false,
       })) return;
       session.panel.title = `NPC界面 ${session.model.functionLabel}`;
-      if (!preserveDrafts) session.previewCall = undefined;
+      if (!keepNavigation) session.previewCall = undefined;
       await this.postModel(session, preserveDrafts, revision, navigatePageId);
     } catch (error) {
       if (revision !== session.modelRevision) return;
@@ -1343,7 +1519,8 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
 
   private updateSessionState(
     session: NpcDialogSession,
-    state: Partial<Pick<NpcDialogSession, 'model' | 'dirty' | 'conflict' | 'applying'>>
+    state: Partial<Pick<NpcDialogSession, 'model' | 'dirty' | 'conflict' | 'applying'
+      | 'applyingSourceUris' | 'coordinateOperation' | 'presetBusy'>>
   ): boolean {
     if (this.sessions.get(session.key) !== session) return false;
     Object.assign(session, state);
@@ -1373,6 +1550,7 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
     void session.panel.webview.postMessage({
       type: 'model',
       model,
+      presets: this.readPresets(session).map(entry => entry.name),
       preserveDrafts,
       previewRevision: revision,
       navigatePageId,
@@ -1383,10 +1561,11 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
   }
 
   private async hydrateAssets(
-    model: NpcDialogDocumentModel,
+    fullModel: NpcDialogDocumentModel,
     webview: vscode.Webview,
     document: vscode.TextDocument
   ): Promise<void> {
+    const model = visibleAssets(fullModel);
     const cache = new Map<string, DialogAssetPreview>();
     const archiveCache = new Map<string, CachedPatchPak>();
     const assetTableCache = new Map<string, CachedPatchAssetTable>();
@@ -1408,7 +1587,7 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
     // a missing ItemsN slot from being filled by another resource root/client.
     // Source-gated demand detection also avoids client layout discovery for a
     // text-only dialog. A raw/stale assetRef alone is not an asset permission.
-    if (this.context && this.hasDialogAssetDemand(model, itemReferences)) {
+    if (this.context && this.hasDialogAssetDemand(model, itemReferences, true)) {
       const state = this.patchState(model.engine);
       const resourceRoots = Object.freeze([
         ...(state ? clientResourceLayoutFromState(state)?.dataRoots || [] : []),
@@ -1515,6 +1694,7 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
             asset: resolve(
               itemReference,
               element.statementId === 'item-show'
+                || element.statementId === 'item-show-relative-compat'
                 || element.itemPreview?.paintProfile === 'gee-itemshow'
                 || element.statementId === 'newui-itemshow-996pc'
             ),
@@ -1571,7 +1751,7 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
           const frameCount = frameReferences.length;
           element.animationFrames = frameReferences.map(reference => resolve(reference)!);
           const missingSlots = element.animationFrames.flatMap((frame, index) => (
-            frame?.status === 'ready' ? [] : [index]
+            frame?.status === 'ready' || frame?.blank ? [] : [index]
           ));
           if (missingSlots.length > 0) {
             const label = element.animationPreview ? '动画' : '进度条动画';
@@ -1599,14 +1779,18 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
     if (resolutionSnapshot && resolutionSnapshot.previewPaks.size > 0) {
       invalidateStaleDialogAssetIdentities(resolutionSnapshot);
     }
-    reflowNpcDialogLayout(model);
+    reflowNpcDialogLayout(fullModel);
   }
 
   private hasDialogAssetDemand(
     model: NpcDialogDocumentModel,
-    itemReferences: ReadonlyMap<DialogElement, DialogAssetReference | undefined>
+    itemReferences: ReadonlyMap<DialogElement, DialogAssetReference | undefined>,
+    scoped = false
   ): boolean {
-    if ([...itemReferences.values()].some(isHydratableDialogAssetReference)) return true;
+    if (!scoped) model = visibleAssets(model);
+    if (itemReferences.size && model.scenes.some(scene => scene.elements.some(
+      element => isHydratableDialogAssetReference(itemReferences.get(element))
+    ))) return true;
     if (model.scenes.some(scene => scene.elements.some(element => (
       resolveGxxItemLightEffect(model.engine, element.itemPreview?.lightCode)
     )))) return true;
@@ -1930,8 +2114,9 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
     if (table.blank[index] === 1) {
       return {
         status: 'missing',
+        blank: true,
         archiveLabel: `${pak.pakName}/${String(index).padStart(6, '0')}`,
-        message: '当前所选素材包的该图片序号是空槽，不使用透明占位图',
+        message: '透明空帧',
       };
     }
     if (!match) match = cachedPatchMatch(pak, index);
@@ -2156,8 +2341,30 @@ class NpcDialogVisualEditorManager implements vscode.Disposable {
 }
 
 function workspaceRootForDocument(document: vscode.TextDocument): string | undefined {
-  return vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath
-    || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  // A server can be nested in a multi-root workspace or opened as a loose file.
+  // Never bind it to the first unrelated workspace folder.
+  let folder = path.dirname(document.fileName);
+  while (path.dirname(folder) !== folder) {
+    if (path.basename(folder).toLowerCase() === 'envir') {
+      const parent = path.dirname(folder);
+      return path.basename(parent).toLowerCase() === 'mir200' ? path.dirname(parent) : parent;
+    }
+    folder = path.dirname(folder);
+  }
+  return vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath;
+}
+
+function liveDocument(document: vscode.TextDocument): boolean {
+  return !document.isClosed && vscode.workspace.textDocuments.includes(document);
+}
+
+function labelAtCursor(text: string, cursor: number): string | undefined {
+  let result: string | undefined;
+  for (const match of text.matchAll(/^[\t \uFEFF]*\[(@[^\]\r\n]+)\]/gm)) {
+    if (match.index! > cursor) break;
+    result = match[1];
+  }
+  return result;
 }
 
 function normalizedFilePath(filePath: string): string {
@@ -2166,8 +2373,10 @@ function normalizedFilePath(filePath: string): string {
 
 function findFunctionLabelOffset(text: string, label: string): number | undefined {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = new RegExp(`^\\uFEFF?[ \\t]*\\[${escaped}\\]`, 'im').exec(text);
-  return match?.index;
+  const expression = new RegExp(`^\\uFEFF?[ \\t]*\\[${escaped}\\]`, 'gim');
+  const match = expression.exec(text);
+  if (!match || expression.exec(text)) return undefined;
+  return match.index + match[0].indexOf('[');
 }
 
 function normalizeOffset(value: number | undefined): number {
@@ -2179,6 +2388,25 @@ function normalizeOffset(value: number | undefined): number {
 
 function isFile(filePath: string): boolean {
   try { return fs.statSync(filePath).isFile(); } catch { return false; }
+}
+
+/** Direct indexes record SHA-256 during construction even when no legacy
+ * MD5 was requested. Verify that existing proof without changing the index. */
+async function matchesDirectArchive(pak: CachedPatchPak): Promise<boolean> {
+  if (pak.storageMode !== 'direct' || !pak.archiveId) return false;
+  try {
+    const root = path.dirname(pak.cacheDir);
+    const summary = loadArchiveSummary(root, pak.archiveId);
+    if (normalizedFilePath(summary.pakPath) !== normalizedFilePath(pak.pakPath)
+      || summary.sourceSize !== pak.sourceSize || summary.sourceMtimeMs !== pak.sourceMtimeMs
+      || summary.sourceCtimeMs !== pak.sourceCtimeMs || summary.companionPath !== pak.companionPath) return false;
+    assertArchiveReadCurrent(root, summary);
+    if (await hashArchiveFile(pak.pakPath) !== summary.sourceSha256) return false;
+    if (pak.companionPath && (!summary.companionSha256
+      || await hashArchiveFile(pak.companionPath) !== summary.companionSha256)) return false;
+    assertArchiveReadCurrent(root, summary);
+    return true;
+  } catch { return false; }
 }
 
 async function validateExactDialogAssetIdentities(
@@ -2195,7 +2423,9 @@ async function validateExactDialogAssetIdentities(
 
   for (const [identity, pak] of requiredPaks) {
     let failure = '';
-    if (!/^[a-f0-9]{32}$/i.test(pak.sourceMd5 || '')) {
+    if (pak.storageMode === 'direct' && pak.sourceMd5 === undefined) {
+      if (!await matchesDirectArchive(pak)) failure = '素材包与直读索引不匹配（SHA-256 校验失败），请重新缓存';
+    } else if (!/^[a-f0-9]{32}$/i.test(pak.sourceMd5 || '')) {
       // Computing the current source MD5 cannot prove that an old cache was
       // built from those bytes. Such a cache must be rebuilt once.
       failure = '素材包缓存未记录可核对的 MD5 身份，请重新缓存';

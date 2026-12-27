@@ -531,7 +531,7 @@ body.has-offsets.has-banner .editor-layout { height: calc(100vh - 124px); }
   background-size: 20px 20px;
 }
 
-.canvas-stage { position: relative; }
+.canvas-stage { position: relative; overflow: clip; overflow-clip-margin: 22px; }
 .dialog-canvas {
   position: relative;
   overflow: hidden;
@@ -542,6 +542,10 @@ body.has-offsets.has-banner .editor-layout { height: calc(100vh - 124px); }
   user-select: none;
 }
 
+.dialog-canvas > * {
+  margin-left: var(--canvas-inset-x, 0px);
+  margin-top: var(--canvas-inset-y, 0px);
+}
 .canvas-origin {
   position: absolute;
   z-index: 30;
@@ -764,15 +768,11 @@ body.has-offsets.has-banner .editor-layout { height: calc(100vh - 124px); }
 
 .canvas-element.dragging { cursor: grabbing; }
 .canvas-element.locked { cursor: default; }
-.canvas-element.selected:not(.dialog-panel-background) { z-index: 70; }
-.canvas-element.selected::after {
-  content: "";
+.canvas-element.kind-image { min-width: 0; min-height: 0; }
+.canvas-selection-outline {
   position: absolute;
   z-index: 90;
-  left: -3px;
-  right: -3px;
-  top: -3px;
-  bottom: -3px;
+  box-sizing: border-box;
   border: 2px solid var(--focus);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .82);
   pointer-events: none;
@@ -906,8 +906,13 @@ body.has-offsets.has-banner .editor-layout { height: calc(100vh - 124px); }
 /* Author display rules must not override the animation's hidden state. */
 .animation-frame-image[hidden],
 .animation-frame-missing[hidden],
+.progress-fill-image[hidden],
 .animation-title[hidden] {
   display: none !important;
+}
+.canvas-element.animation-complete-hidden {
+  visibility: hidden !important;
+  pointer-events: none;
 }
 .image-text-glyph-placeholder {
   position: absolute;
@@ -2066,3 +2071,49 @@ body:not(.show-diagnostics) .preview-collection-help { display: none; }
 .local-input-dialog .local-input-error { color: var(--vscode-errorForeground, #ff8c8c); }
 .local-input-actions { display: flex; justify-content: flex-end; gap: 12px; }
 .local-input-actions button { padding: 6px 20px; }
+
+.canvas-heading .mode-controls { gap: 0; flex: none; }
+.mode-controls button, #animationToggle, #reroll, #playback button { height: 26px; font-size: 12px; padding: 0 8px; }
+.mode-controls button:first-child { border-radius: 4px 0 0 4px; }
+.mode-controls button:last-child { border-radius: 0 4px 4px 0; }
+.mode-controls button[aria-pressed=true], #animationToggle[aria-expanded=true], #layerList button[aria-pressed=true] {
+  color: #dffcff; border-color: var(--accent-strong); background: #17363b;
+}
+.mode-controls + div { flex: 1; }
+.canvas-tools { font-size: 12px; }
+.canvas-tools summary { cursor: pointer; font-weight: 600; }
+.canvas-tools summary span { margin-left: 4px; color: var(--muted); font-weight: 400; }
+.canvas-tools > input, .canvas-tools > select { width: 100%; margin: 7px 0 0; }
+.canvas-tools select, #playback select { padding: 4px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 4px; }
+.preset-actions { display: flex; gap: 4px; margin-top: 6px; }
+.preset-actions button { flex: 1; padding: 0 4px; height: 26px; }
+#layerList { margin-top: 6px; max-height: 33vh; overflow: auto; }
+#layerList > div { display: flex; gap: 2px; }
+#layerList button { border: 1px solid transparent; background: transparent; padding: 0 4px; height: 26px; }
+#layerList button:hover { border-color: var(--border); }
+#layerList button:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+#layerList .is-selected { color: var(--accent); background: var(--surface-3); }
+#layerList .is-selected button:first-child { color: inherit; }
+#elementOrigin { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }
+#emptyRun { padding: 6px 10px; font-size: 12px; color: var(--muted); background: var(--surface); }
+#showLayout { height: 24px; padding: 0 6px; }
+body.run-mode :is(#undoButton, #redoButton, #applyButton) { display: none; }
+#playback { background: var(--surface); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: none; padding: 6px 10px; font-size: 12px; }
+#playFrame { min-width: 70px; flex: 1; padding: 0; accent-color: var(--accent); }
+#playback label { display: flex; align-items: center; }
+#playLoop { width: auto; height: auto; }
+#playSource { color: var(--muted); overflow-wrap: anywhere; }
+body.run-mode :is(.canvas-origin, .dialog-input-drag-handle, .toggle-drag-handle, .slider-drag-handle) { display: none; }
+body.run-mode .canvas-element.text-action-link { cursor: pointer; }
+body.layout-mode .canvas-element.locked { cursor: default; }
+.toolbar { overflow-x: auto; overflow-y: hidden; }
+.editor-layout { min-width: 0; }
+@media (max-width: 930px) {
+  .toolbar { padding: 0 6px; gap: 5px; }
+  .identity { min-width: 84px; }
+  .identity > span { display: none; }
+  .toolbar button { padding: 0 6px; }
+  .editor-layout { grid-template-columns: 170px minmax(0, 1fr) 220px; }
+  body.inspector-collapsed .editor-layout { grid-template-columns: 170px minmax(0, 1fr); }
+  #coordinateReadout, #canvasSize { display: none; }
+}

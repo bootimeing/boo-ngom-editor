@@ -1,5 +1,6 @@
 import { EngineId } from '../types';
 import { previewVariableContract, PreviewVariableKind } from './preview-variable-contracts';
+import { previewMod, previewTextLength } from './preview-scalars';
 import { normalizePreviewCollectionValue, resolvePreviewCollectionExpression, evaluatePreviewCollectionCondition } from './preview-collections';
 import { runtimePreviewOutputIndexes, runtimePreviewImplicitOutputs } from './preview-command-outputs';
 import type { NestedVariableAnalysisOptions } from '../utils/nested-variable-analysis';
@@ -11,7 +12,7 @@ export interface DialogPreviewInput {
   value?: string;
   description?: string;
   typeUncertain?: boolean;
-  scenario?: 'job' | 'namelist' | 'title' | 'equipment' | 'hero' | 'equipment-layout';
+  scenario?: 'job' | 'namelist' | 'title' | 'equipment' | 'hero' | 'equipment-layout' | 'count';
   equipmentNames?: string[];
   equipmentOrdinaryLabels?: readonly string[];
   equipmentSlot?: { key: string; label: string };
@@ -73,7 +74,7 @@ export function validPreviewValue(input: DialogPreviewInput, value: unknown): va
   if (typeof value !== 'string' || value.length > 4096) return false;
   if (input.scenario === 'job') return ['warrior', 'wizard', 'taoist'].includes(value.toLowerCase());
   if (input.kind === 'flag') return value === '0' || value === '1';
-  if (input.scenario === 'equipment' && input.kind === 'number') return /^\d+$/.test(value) && Number(value) <= 2147483647;
+  if ((input.scenario === 'equipment' || input.scenario === 'count') && input.kind === 'number') return /^\d{1,10}$/.test(value) && Number(value) <= 2147483647;
   if (input.kind === 'number') return /^[+-]?\d+(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value));
   return !/[\r\n\x00]/.test(value);
 }
@@ -85,6 +86,42 @@ const conditionAliases: Readonly<Record<string, { name: string; minimum?: boolea
   CHECKGAMEDIAMOND: { name: 'GAMEDIAMOND' }, CHECKGAMEGIRD: { name: 'GAMEGIRD' },
   CHECKCREDITPOINT: { name: 'CREDITPOINT' }, CHECKHP: { name: 'HP' }, CHECKMP: { name: 'MP' },
 };
+
+function conditionAlias(command: string, engine: EngineId): { name: string; minimum?: boolean } | undefined {
+  return engine === 'GOM' && command === 'CHECKRENEWLEVEL' ? { name: 'RELEVEL' } : conditionAliases[command];
+}
+
+// Only these GOM commands document testing the first comparison character.
+const firstCharacterChecks = new Set(['CHECKRENEWLEVEL', 'CHECKCREDITPOINT', 'CHECKSTRINGLENGTH',
+  'CHECKRANGEMONCOUNT', 'CHECKMAPHUMANCOUNT']);
+
+/** A scenario describes what is counted, independent of comparison, threshold
+ * and NOT. Avoid interpreting bare map names such as N1 as script variables. */
+function gomCountInput(command: string, parts: readonly string[], resolve?: (value: string) => string | undefined): DialogPreviewInput | undefined {
+  const range = command === 'CHECKRANGEMONCOUNT', extended = command === 'CHECKRANGEMONCOUNTEX';
+  const humans = command === 'CHECKMAPHUMANCOUNT', bag = command === 'CHECKITEM';
+  if (!(range || extended || humans || bag)) return;
+  if (bag ? parts.length < 2 || parts.length > 4 : parts.length !== (range ? 6 : extended ? 8 : 3)) return;
+  const name = (raw: string) => {
+    let value = raw.includes('<$') ? resolve?.(raw) : raw.replace(/^"([^"]*)"$/, '$1');
+    if (/^<\$MAP>$/i.test(raw) && value === '预览文字') value = '当前地图';
+    return value && value.length <= 128 && !/[\x00-\x1f<>$"(),]/.test(value) ? value : undefined;
+  };
+  const target = name(parts[0]);
+  if (!target) return;
+  const input = (name: string): DialogPreviewInput => ({ name, scenario: 'count', kind: 'number', description: '本地模拟数量' });
+  if (humans) return input(`地图人数(${target})`);
+  if (bag) {
+    if (parts.slice(2).some(part => !/^[01]$/.test(part))) return;
+    return input(`背包数量(${target}${parts[2] === '1' ? ',部分匹配' : ''}${parts[3] === '1' ? ',含改名' : ''})`);
+  }
+  const monster = extended ? name(parts[1]) : undefined;
+  if (extended && (!monster || !/^[01]$/.test(parts[7]))) return;
+  const coordinates = parts.slice(extended ? 2 : 1, extended ? 5 : 4)
+    .map(raw => equipmentCountInteger((resolve ? resolve(raw) : raw) ?? ''));
+  if (coordinates.some(value => value === undefined || value < 0)) return;
+  return input(`怪物数量(${target},${coordinates.join(',')}${monster ? `,${monster}${parts[7] === '1' ? ',含弓箭手' : ''}` : ''})`);
+}
 
 function equipmentCountInteger(raw: string): number | undefined {
   if (!/^[+-]?\d+$/.test(raw)) return undefined;
@@ -162,7 +199,38 @@ function equipmentModeVariants(command: string, parts: readonly string[], engine
     .map(mode => [parts[0], parts[1], mode]);
 }
 
-function scenarioInput(command: string, parts: readonly string[], engine: EngineId): DialogPreviewInput | undefined {
+function scenarioInput(command: string, parts: readonly string[], engine: EngineId, dataOptions?: NestedVariableAnalysisOptions,
+  resolve?: (value: string) => string | undefined): DialogPreviewInput | undefined {
+  if (engine === 'GOM') {
+    const count = gomCountInput(command, parts, resolve);
+    if (count) return count;
+    if (command === 'CHECKUSEITEM' && (parts.length === 1 || parts.length === 2)) {
+      const slot = equipmentCountInteger((resolve ? resolve(parts[0]) : parts[0]) ?? '');
+      // New GOM documents 0..120 except 29, including custom slots 71..120.
+      if (slot === undefined || slot < 0 || slot > 120 || slot === 29) return;
+      if (parts.length === 2) return scenarioInput('CHECKITEMW', [parts[1], '1', String(slot)], engine, dataOptions);
+      return { name: `WORN_SLOT(${slot})`, kind: 'flag', scenario: 'equipment',
+        equipmentName: `部位 ${slot}`, equipmentPart: String(slot),
+        equipmentSlot: { key: `GOM:${slot}`, label: '已穿戴' }, description: '该部位有任意装备' };
+    }
+    if (command === 'CHECKITEMW' && parts.length >= 1 && parts.length <= 3) {
+      const item = parts[0].replace(/^"([^"]*)"$/, '$1');
+      if (!item || item.length > 512 || /[<>$"\r\n\x00]/.test(item)) return;
+      const rawSlot = parts[2], slot = rawSlot === undefined ? undefined
+        : equipmentCountInteger((resolve ? resolve(rawSlot) : rawSlot) ?? '');
+      if (rawSlot !== undefined && (slot === undefined || slot < 0 || slot > 120 || slot === 29)) return;
+      const known = dataOptions?.resolvePreviewEquipmentSlot?.(item);
+      const selected = slot === undefined || known?.key === `GOM:${slot}` ? known
+        : { key: `GOM:${slot}`, label: slot === 0 ? '衣服' : slot === 1 ? '武器' : `部位 ${slot}` };
+      const number = parts.length > 1 && slot === undefined &&
+        (equipmentCountInteger(parts[1]) === undefined || Number(parts[1]) > 1);
+      return {
+        name: `WORN(${item})${slot === undefined || known?.key === selected?.key ? '' : `@${slot}`}`,
+        kind: number ? 'number' : 'flag', scenario: 'equipment', equipmentName: item, equipmentSlot: selected,
+        description: number ? '穿戴数量 · 仅影响预览' : selected ? `${selected.label} · 同部位单选` : '勾选表示穿戴',
+      };
+    }
+  }
   if (engine === 'GEE' && /^(?:H|HERO)\.CHECKITEMW$/.test(command)) {
     const input = scenarioInput('CHECKITEMW', parts, engine);
     return input ? { ...input, name: `H.${input.name}`, equipmentActor: 'hero' } : undefined;
@@ -193,7 +261,8 @@ function scenarioInput(command: string, parts: readonly string[], engine: Engine
   // GOM and 996PC document the one-name existence check. A title is a
   // local scenario flag, not a script variable or a query of the live player.
   if (command === 'CHECKTITLE' && (engine === 'GOM' || engine === '996PC') && parts.length === 1) {
-    const title = parts[0].replace(/^"([^"]*)"$/, '$1');
+    const title = engine === 'GOM' && parts[0].includes('<$') ? resolve?.(parts[0]) : parts[0].replace(/^"([^"]*)"$/, '$1');
+    if (title === '预览文字') return undefined;
     if (title && title.length <= 512 && !/[<>$"\r\n\x00]/.test(title)) {
       return { name: `TITLE(${title})`, kind: 'flag', scenario: 'title', description: '勾选表示拥有此称号，仅影响预览' };
     }
@@ -208,6 +277,15 @@ function scenarioInput(command: string, parts: readonly string[], engine: Engine
     return {name:`NAMELIST(${file})`,kind:'flag',scenario:'namelist',description:`本地模拟是否在名单 ${file} 中；不读取或修改名单文件`};
   }
   return undefined;
+}
+
+/** Keep the other literal equipment choices selectable after #IF(1) has
+ * succeeded. Never evaluate a skipped condition or run its output effects. */
+export function previewEquipmentAlternative(source: string, dataOptions?: NestedVariableAnalysisOptions): string | undefined {
+  const parts = splitPreviewArguments(source.replace(/^(?:NOT\s+)+/i, ''));
+  const command = parts.shift()?.toUpperCase();
+  if (command !== 'CHECKITEMW' && command !== 'CHECKUSEITEM') return;
+  return scenarioInput(command, parts, 'GOM', dataOptions)?.name;
 }
 
 function partialEquipmentItems(command: string, parts: readonly string[], engine: EngineId,
@@ -460,7 +538,7 @@ export function discoverPreviewInputs(text: string, values: DialogPreviewValues 
       if (dynamicName) discoverExpression(parts[0], true);
       let supportedEquipment = false;
       const scenarios = equipmentModeVariants(command, parts, engine).flatMap(variant => {
-        const scenario = scenarioInput(command, variant, engine);
+        const scenario = scenarioInput(command, variant, engine, dataOptions, raw => resolvePreviewExpression(raw, read, engine));
         const partialItems = scenario ? undefined : partialEquipmentItems(command, variant, engine, dataOptions);
         supportedEquipment ||= !!scenario || partialItems !== undefined;
         return scenario ? [scenario] : (partialItems || [])
@@ -487,7 +565,7 @@ export function discoverPreviewInputs(text: string, values: DialogPreviewValues 
         found.set(scenario.name, scenario);
       }
     }
-    const alias = conditionAliases[command];
+    const alias = conditionAlias(command, engine);
     if (alias) { add(alias.name); for (const part of parts) discoverExpression(part); }
     if (['CHECK', 'SET', 'RESET'].includes(command)) {
       const flags = previewFlagNames(parts[0] || '', read, engine);
@@ -510,7 +588,7 @@ export function discoverPreviewInputs(text: string, values: DialogPreviewValues 
     // Share the audited write identities with resolver invalidation. Discovery
     // does not mean the command is simulated. Prefix-producing commands such as
     // SortHumVar are not direct targets; only explicit suffix references appear.
-    for (const position of runtimePreviewOutputIndexes(command, engine) || []) discoverExpression(parts[position] || '');
+    for (const position of runtimePreviewOutputIndexes(command, engine, parts) || []) discoverExpression(parts[position] || '');
     if (command === 'GETLISTSTRING') for (const operand of parts.slice(2)) discoverExpression(operand);
     for (const name of runtimePreviewImplicitOutputs(command, engine) || []) add(name);
   }
@@ -527,13 +605,28 @@ export function applyPreviewInputValue(inputs: readonly DialogPreviewInput[], va
   input: DialogPreviewInput, value: string | null,
   resolveSlot?: NestedVariableAnalysisOptions['resolvePreviewEquipmentSlot']): Record<string,string> {
   const result = normalizePreviewEquipmentValues(values, input.equipmentNameFolding === 'ascii' ? 'GEE' : 'GOM');
-  if (value !== null && validPreviewValue(input, value) && Number(value) > 0 && input.scenario === 'equipment' && input.equipmentSlot) {
+  if (input.scenario === 'equipment' && input.equipmentSlot
+    && (value === null || validPreviewValue(input, value))
+    && (Number(value) > 0 || input.equipmentSlot.key.startsWith('GOM:'))) {
+    const isPresence = /^WORN_SLOT\(\d+\)$/.test(input.name);
+    const peers = new Map(inputs.map(peer => [peer.name, peer]));
     for (const name of new Set([...Object.keys(result), ...inputs.map(item=>item.name)])) {
-      const identity = /^(H\.)?WORN\((.+)\)$/.exec(name);
-      const resolved = identity ? resolveSlot?.(identity[2]) : undefined;
-      const slot = inputs.find(item=>item.name===name)?.equipmentSlot
-        || (resolved && identity?.[1] ? { ...resolved, key: `H:${resolved.key}` } : resolved);
-      if (name !== input.name && slot?.key === input.equipmentSlot.key) result[name] = '0';
+      if (name === input.name) continue;
+      const identity = /^(H\.)?WORN\((.+)\)(?:@(\d+))?$/.exec(name);
+      const presence = /^WORN_SLOT\((\d+)\)$/.exec(name);
+      let key = peers.get(name)?.equipmentSlot?.key;
+      if (!key && (identity?.[3] || presence)) key = `GOM:${identity?.[3] ?? presence?.[1]}`;
+      if (!key && identity) {
+        const resolved = resolveSlot?.(identity[2]);
+        if (resolved) key = (identity[1] ? 'H:' : '') + resolved.key;
+      }
+      if (key !== input.equipmentSlot.key) continue;
+      if (isPresence) {
+        if (!Number(value)) result[name] = '0';
+      } else if (presence) {
+        if (Number(value) > 0) result[name] = '1';
+        else if (Number(values[input.name]) > 0) result[name] = '0';
+      } else if (Number(value) > 0) result[name] = '0';
     }
   }
   delete result[input.name];
@@ -573,7 +666,7 @@ function compareDecimal(a: string, b: string): number | undefined {
 
 /** Undefined is deliberately not false: NOT an unsupported condition is still unknown. */
 export function evaluatePreviewCondition(source: string, read: PreviewRead, engine: EngineId = 'GOM', dataOptions?: NestedVariableAnalysisOptions,
-  effects?: { heroAbsent?: boolean }, resolveFunction?: PreviewFunctionResolver): boolean | undefined {
+  effects?: { heroAbsent?: boolean; registerInput?: (input: DialogPreviewInput) => void }, resolveFunction?: PreviewFunctionResolver): boolean | undefined {
   const parts = splitPreviewArguments(source.trim());
   let inverted = false;
   while (/^NOT$/i.test(parts[0] || '')) { parts.shift(); inverted = !inverted; }
@@ -582,6 +675,7 @@ export function evaluatePreviewCondition(source: string, read: PreviewRead, engi
   const resolve = (raw: string) => resolvePreviewExpression(raw, read, engine, resolveFunction);
   const compare = (left: string | undefined, op: string, right: string | undefined): boolean | undefined => {
     if (left === undefined || right === undefined) return undefined;
+    if (engine === 'GOM' && firstCharacterChecks.has(command) && /^(?:>=|<=|==)$/.test(op)) op = op[0];
     const comparison = compareDecimal(left, right);
     if (op === '=' || op === '==') return comparison === undefined ? left === right : comparison === 0;
     if (op === '!=' || op === '<>') return comparison === undefined ? left !== right : comparison !== 0;
@@ -619,7 +713,8 @@ export function evaluatePreviewCondition(source: string, read: PreviewRead, engi
     parts[2] = matchingMode === 0 ? '0' : '1';
     if (unresolvedMatchingMode) parts[2] = '0';
   }
-  const scenario = scenarioInput(command, parts, engine);
+  const scenario = scenarioInput(command, parts, engine, dataOptions, resolve);
+  if (scenario && engine === 'GOM') effects?.registerInput?.(scenario);
   const partialItems = scenario ? undefined : partialEquipmentItems(command, parts, engine, dataOptions);
   const hero = engine === 'GEE' && /^(?:H|HERO)\.CHECKITEMW$/.test(command) && (scenario || partialItems !== undefined);
   const presence = hero ? read('HERO(PRESENT)') ?? '0' : '1';
@@ -634,6 +729,22 @@ export function evaluatePreviewCondition(source: string, read: PreviewRead, engi
       else total += Number(value);
     }
     result = valid && required !== undefined ? total >= Math.max(1, required) : undefined;
+  } else if (scenario?.scenario === 'count') {
+    const value = read(scenario.name) ?? '0';
+    const index = command === 'CHECKRANGEMONCOUNT' ? 4 : command === 'CHECKRANGEMONCOUNTEX' ? 5 : 1;
+    const bag = command === 'CHECKITEM';
+    const right = resolve(parts[bag ? 1 : index + 1]);
+    if (validPreviewValue(scenario, value) && equipmentCountInteger(right ?? '') !== undefined) {
+      result = compare(value, bag ? '>=' : parts[index], right);
+    }
+  } else if (scenario?.scenario === 'equipment' && engine === 'GOM') {
+    const required = command === 'CHECKUSEITEM' ? 1 : equipmentCountInteger(resolve(parts[1] ?? '1') ?? '');
+    const count = equipmentCountInteger(read(scenario.name) ?? '0');
+    const known = !scenario.equipmentPart && scenario.equipmentName && dataOptions?.resolvePreviewEquipmentSlot?.(scenario.equipmentName);
+    if (count !== undefined && count >= 0 && required !== undefined) {
+      result = known && scenario.equipmentSlot?.key !== known.key ? false
+        : (scenario.equipmentSlot ? Math.min(1, count) : count) >= Math.max(1, required);
+    }
   } else if (scenario) {
     const value = read(scenario.name);
     // A dynamic item-name expression is a visible condition dependency even
@@ -648,6 +759,12 @@ export function evaluatePreviewCondition(source: string, read: PreviewRead, engi
       : scenario.scenario === 'job'
       ? value === undefined || !/^(warrior|wizard|taoist)$/i.test(value) ? undefined : value.toLowerCase() === parts[0].toLowerCase()
       : (value ?? '0') === '1';
+  } else if (command === 'CHECKSTRINGLENGTH' && parts.length === 3) {
+    const length = previewTextLength(resolve(parts[0]));
+    result = compare(length?.toString(), parts[1], resolve(parts[2]));
+  } else if (engine === 'GOM' && command === 'CHECKMOD' && parts.length === 3) {
+    const remainder = previewMod(resolve(parts[0]), resolve(parts[1]))?.[1];
+    result = compare(remainder, '=', resolve(parts[2]));
   } else if (command === 'CHECK' && parts.length === 2) {
     const flags = previewFlagNames(parts[0], read, engine), expected = resolve(parts[1]);
     if (flags && (expected === '0' || expected === '1')) result = flags.every(name => (read(name) ?? '0') === expected);
@@ -667,8 +784,8 @@ export function evaluatePreviewCondition(source: string, read: PreviewRead, engi
   } else if (command === 'CHECKVAR' && parts.length === 4) {
     const contract = previewVariableContract(`${parts[0]}(${parts[1]})`, engine);
     if (contract) result = compare(read(contract.name) ?? '0', parts[2], resolve(parts[3]));
-  } else if (conditionAliases[command]) {
-    const alias = conditionAliases[command];
+  } else if (conditionAlias(command, engine)) {
+    const alias = conditionAlias(command, engine)!;
     // 996PC catalog records these legacy names only; use its documented EX form.
     if (engine === '996PC' && ['CHECKLEVEL', 'CHECKPKPOINT'].includes(command)) return undefined;
     const left = read(alias.name) ?? '0';

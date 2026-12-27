@@ -18,6 +18,8 @@
       <span id="zoomValue" class="zoom-value">100%</span>
       <button id="zoomIn" class="icon-button" title="放大" aria-label="放大">+</button>
       <button id="zoomReset" class="quiet-button">100%</button>
+      <button id="zoomFit" class="quiet-button" title="缩放到整个画布可见">适应全部</button>
+      <button id="zoomOrigin" class="quiet-button" title="将对话框原点移回视口">回原点</button>
       <button
         id="canvasDiagnosticsToggle"
         class="quiet-button"
@@ -58,6 +60,21 @@
         <button id="resetPreview" class="pane-icon-button" title="恢复默认预览" aria-label="恢复默认预览">↺</button>
       </div>
       <div id="sceneList" class="scene-list"></div>
+      <details class="pane-section canvas-tools" id="layerSection">
+        <summary>图层 <span id="layerCount"></span></summary>
+        <input id="layerSearch" type="search" placeholder="查找文字、语句或行号" aria-label="查找图层">
+        <div id="layerList"></div>
+      </details>
+      <details class="pane-section canvas-tools" id="presetSection">
+        <summary>预览方案</summary>
+        <select id="presetList" aria-label="已保存的本地方案"></select>
+        <input id="presetName" maxlength="32" placeholder="方案名" aria-label="方案名">
+        <div class="preset-actions">
+          <button id="presetSave" title="保存本地预览输入，重名时覆盖">保存</button>
+          <button id="presetLoad">载入</button>
+          <button id="presetDelete">删除</button>
+        </div>
+      </details>
       <section id="previewInputSection" class="pane-section preview-input-section" aria-label="条件与变量">
         <strong>条件与变量</strong>
         <small class="diagnostic-only">本地预览值，不修改源码。脚本后续赋值仍会生效。</small>
@@ -80,11 +97,30 @@
 
     <section class="canvas-pane">
       <div class="canvas-heading">
+        <div class="mode-controls" role="group" aria-label="画布模式">
+          <button id="runMode" title="按当前条件执行并预览点击跳转">运行</button>
+          <button id="layoutMode" title="查看源码布局并编辑坐标">布局</button>
+        </div>
         <div>
           <strong id="sceneTitle">等待场景</strong>
           <span id="canvasSize"></span>
         </div>
+        <button id="reroll" class="hidden" title="重新抽取本地预览样本">模拟抽取 · 换一组</button>
+        <button id="animationToggle" class="hidden" aria-expanded="false" aria-controls="playback">动画</button>
         <span id="coordinateReadout">坐标 --, --</span>
+      </div>
+      <div id="playback" class="hidden" aria-label="动画调试">
+        <button id="playPrevious" title="上一帧" aria-label="上一帧">‹</button>
+        <button id="playToggle">暂停</button>
+        <button id="playNext" title="下一帧" aria-label="下一帧">›</button>
+        <input id="playFrame" type="range" min="1" max="1" aria-label="动画帧">
+        <span id="playIndex"></span>
+        <select id="playRate" aria-label="播放倍速">
+          <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option><option value="2">2×</option>
+        </select>
+        <label><input id="playLoop" type="checkbox">强制循环</label>
+        <span id="playSource"></span>
       </div>
       <section
         id="actUiPreviewPanel"
@@ -97,6 +133,7 @@
         </div>
         <div id="actUiPreviewList" class="act-ui-preview-list"></div>
       </section>
+      <div id="emptyRun" class="hidden">当前条件下没有对话画面。<button id="showLayout">查看布局</button></div>
       <div id="canvasViewport" class="canvas-viewport" tabindex="0">
         <div id="canvasStage" class="canvas-stage">
           <div id="dialogCanvas" class="dialog-canvas">
@@ -129,6 +166,7 @@
         </div>
         <div class="field wide diagnostic-only"><label>坐标模式</label><span id="coordinateMode"></span></div>
         <div class="field wide"><label>内容</label><span id="elementText"></span></div>
+        <div id="originField" class="field wide hidden"><label>数据来源</label><span id="elementOrigin"></span></div>
         <div id="elementLocalPreview" class="field wide local-text-preview-field hidden">
           <label for="elementLocalPreviewValue">预览文字</label>
           <input

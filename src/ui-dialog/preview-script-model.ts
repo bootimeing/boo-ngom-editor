@@ -138,7 +138,11 @@ export function parseNpcDialogScriptProgram(
   companion: AddDlgCompanionResolution,
   resolve: SourceResolver
 ): NpcDialogDocumentModel {
-  const program = buildPreviewScriptProgram(primary, options.engine, resolve);
+  const program = buildPreviewScriptProgram(primary, options.engine, resolve, {
+    selectedTargets: options.previewPath?.map(call => call.targetLabel) || (options.previewCall ? [options.previewCall.targetLabel] : []),
+    entryOffset: options.previewValues === undefined ? undefined : options.cursorOffset,
+    layout: options.previewMode === 'layout',
+  });
   const cursor = program.segments.find(segment => segment.source.uri === primary.uri
     && options.cursorOffset >= segment.sourceStart && options.cursorOffset < segment.sourceEnd)
     || (options.cursorOffset === primary.text.length ? [...program.segments].reverse().find(segment => segment.source.uri === primary.uri
@@ -187,7 +191,11 @@ export function parseNpcDialogScriptProgram(
           item.warning = [item.warning, '常量生成的坐标按原宏使用处定位，不反向改写定义；直接数字坐标仍可编辑'].filter(Boolean).join('；');
         }
         if (origin.source.uri !== primary.uri && typeof item.editable === 'boolean') {
-          if (item.token) {
+          if (program.readOnlyBlocks.some(block => block.uri === origin.source.uri &&
+            block.start <= origin.start && origin.end <= block.end)) {
+            item.editable = false;
+            item.warning = [item.warning, '跨文件多标签块只读，定位后可在原脚本中编辑'].filter(Boolean).join('；');
+          } else if (item.token) {
             item.warning = [item.warning, '外部 CALL 直接坐标按原文档写回；客户端动作仍为本地预览边界'].filter(Boolean).join('；');
           } else item.editable = false;
         }

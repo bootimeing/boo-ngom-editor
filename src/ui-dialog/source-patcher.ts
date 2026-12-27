@@ -60,12 +60,18 @@ export function buildDialogCoordinateEdits(
     const localDisplayX = display.x - (parentDisplay?.x || 0);
     const localDisplayY = display.y - (parentDisplay?.y || 0);
     const relative = element.coordinateMode === 'relative' && !element.parentElementId;
-    const sourceX = localDisplayX
-      - (relative ? model.offsets.memoX : 0)
-      + element.sourceCoordinateBiasX;
-    const sourceY = localDisplayY
-      - (relative ? model.offsets.memoY : 0)
-      + element.sourceCoordinateBiasY;
+    // A single-axis ListView derives the child's primary position from order,
+    // spacing and scroll offset. It has no inverse mapping to that source slot.
+    // Use the parse-owned parent, never a lock flag from the Webview.
+    const parent = element.parentElementId ? elements.get(element.parentElementId) : undefined;
+    const list = parent?.containerPreview?.variant === 'list' ? parent.containerPreview : undefined;
+    const stacked = list && list.direction !== 'both';
+    const sourceX = (stacked && list.direction === 'horizontal') || localDisplayX === element.localLayoutX
+      ? element.x.sourceValue
+      : localDisplayX - (relative ? model.offsets.memoX : 0) + element.sourceCoordinateBiasX;
+    const sourceY = (stacked && list.direction !== 'horizontal') || localDisplayY === element.localLayoutY
+      ? element.y.sourceValue
+      : localDisplayY - (relative ? model.offsets.memoY : 0) + element.sourceCoordinateBiasY;
     addReplacement(currentText, replacements, element.id, 'x', element.x.span, sourceX);
     addReplacement(currentText, replacements, element.id, 'y', element.y.span, sourceY);
     if (sourceX !== element.x.sourceValue || sourceY !== element.y.sourceValue) {

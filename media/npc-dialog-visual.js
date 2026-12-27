@@ -3,8 +3,12 @@
 
   const vscode = acquireVsCodeApi();
   const elements = Object.fromEntries([
-    'functionTitle', 'fileTitle', 'engineBadge', 'zoomOut', 'zoomIn', 'zoomReset', 'zoomValue',
+    'functionTitle', 'fileTitle', 'engineBadge', 'zoomOut', 'zoomIn', 'zoomReset', 'zoomValue', 'zoomFit', 'zoomOrigin',
     'canvasDiagnosticsToggle', 'previewBackButton',
+    'emptyRun', 'showLayout',
+    'runMode', 'layoutMode', 'presetSection', 'presetList', 'presetName', 'presetSave', 'presetLoad', 'presetDelete', 'reroll',
+    'layerSection', 'layerSearch', 'layerList', 'layerCount', 'elementOrigin', 'originField',
+    'animationToggle', 'playback', 'playPrevious', 'playNext', 'playToggle', 'playFrame', 'playIndex', 'playRate', 'playLoop', 'playSource',
     'undoButton', 'redoButton', 'reloadButton', 'applyButton', 'saveButton', 'statusBanner',
     'offsetBar', 'offsetSource', 'offsetX', 'offsetY', 'saveOffsets', 'offsetHelp', 'sceneCount',
     'resetPreview', 'sceneList', 'previewInputSection', 'previewInputList', 'previewInputSearch',
@@ -20,10 +24,31 @@
   ].map(id => [id, document.getElementById(id)]));
 
   let model = null;
+  const lockedLayers = new Set();
+  const hiddenLayers = new Set();
+  function isRunMode() { return model?.previewMode === 'run'; }
+  function isLayerLocked(id) { return lockedLayers.has(id); }
+  function refreshPlaybackUI() {
+    const info = playbackInfo();
+    elements.animationToggle.classList.toggle('hidden', !info.count);
+    const open = info.count && elements.animationToggle.getAttribute('aria-expanded') === 'true';
+    elements.playback.classList.toggle('hidden', !open);
+    if (!open) return;
+    elements.playToggle.textContent = info.paused ? '播放' : '暂停';
+    elements.playRate.value = String(info.rate);
+    elements.playLoop.checked = info.loop;
+    elements.playFrame.max = String(info.count);
+    elements.playFrame.value = String(info.frame);
+    elements.playIndex.textContent = `${info.frame}/${info.count}`;
+    const state = info.status === 'blank' ? ' · 透明' : info.status === 'missing' ? ' · 缺失' : '';
+    elements.playSource.textContent = `${info.archiveLabel || '帧 ' + info.index} · 偏移 ${info.offsetX ?? '—'}, ${info.offsetY ?? '—'}${state}`;
+  }
   let componentState = null;
   let currentPageId = '';
   let selectedElementId = '';
   let zoom = 1;
+  let canvasInsetX = 0;
+  let canvasInsetY = 0;
   let showCanvasDiagnostics = false;
   let conflict = false;
   let drafts = new Map();
@@ -51,6 +76,8 @@
   let runtimeActionStates = new Map();
   let countdownStates = new Map();
   let animationStates = new Map();
+  const playbackTracks = new Map();
+  const playback = { paused: false, rate: 1, loop: false, timer: 0, lastTime: 0 };
   let itemLightStates = new Map();
   let renderGeneration = 0;
   const showPositionedSubtreeCache = new WeakMap();
@@ -62,6 +89,8 @@
   window.addEventListener('message', event => {
     const message = event.data || {};
     if (message.type === 'model') {
+      if ((Number(message.previewRevision) || 0) < lastPreviewRevision) return;
+      updatePresets(message.presets || []);
       loadModel(
         message.model,
         message.geeOffsetHelp || '',
@@ -70,6 +99,11 @@
         message.navigatePageId
       );
     }
+    else if (message.type === 'presets') {
+      updatePresets(message.names, message.selected);
+      elements.presetName.value = message.selected;
+      showToast(message.selected ? '方案已保存' : '方案已删除', false);
+    }
     else if (message.type === 'conflict') showConflict(message.message || '源码已发生变化');
     else if (message.type === 'operationError') showToast(message.message || '操作失败', true);
     else if (message.type === 'operationComplete') showToast(message.message || '操作完成', false);
@@ -77,9 +111,47 @@
   });
 
   function bindEvents() {
+    elements.showLayout.onclick = () => elements.layoutMode.click();
+    for (const value of ['run', 'layout']) {
+      elements[value + 'Mode'].onclick = () => {
+        if (model?.previewMode === value) return;
+        if (collectChanges().length) return showToast('请先应用或撤销坐标草稿，再切换模式', true);
+        vscode.postMessage({type: 'previewMode', value});
+      };
+    }
+    elements.layerSection.ontoggle = renderLayers;
+    elements.layerSearch.oninput = renderLayers;
+    elements.presetList.onchange = () => {
+      elements.presetName.value = elements.presetList.value;
+      elements.presetLoad.disabled = elements.presetDelete.disabled = !elements.presetList.value;
+    };
+    for (const type of ['presetSave', 'presetLoad', 'presetDelete']) {
+      elements[type].onclick = () => {
+        const name = type === 'presetSave' ? elements.presetName.value.trim() : elements.presetList.value;
+        if (!name) return elements.presetName.focus();
+        vscode.postMessage({type, name});
+      };
+    }
+    elements.reroll.onclick = () => vscode.postMessage({type: 'previewReroll'});
+    elements.animationToggle.onclick = () => {
+      elements.animationToggle.setAttribute('aria-expanded', String(elements.playback.classList.contains('hidden')));
+      refreshPlaybackUI();
+    };
+    elements.playPrevious.onclick = () => setPlayback('previous');
+    elements.playNext.onclick = () => setPlayback('next');
+    elements.playToggle.onclick = () => setPlayback('toggle');
+    elements.playFrame.oninput = () => setPlayback('frame', Number(elements.playFrame.value));
+    elements.playRate.onchange = () => setPlayback('rate', Number(elements.playRate.value));
+    elements.playLoop.onchange = () => setPlayback('loop', elements.playLoop.checked);
     elements.zoomOut.addEventListener('click', () => setZoom(zoom - .1));
     elements.zoomIn.addEventListener('click', () => setZoom(zoom + .1));
     elements.zoomReset.addEventListener('click', () => setZoom(1));
+    elements.zoomFit.addEventListener('click', fitCanvas);
+    elements.zoomOrigin.addEventListener('click', () => {
+      const origin = mainDialogContentOrigin(currentScene());
+      elements.canvasViewport.scrollLeft = (canvasInsetX + (origin.knownX ? origin.x : 0)) * zoom;
+      elements.canvasViewport.scrollTop = (canvasInsetY + (origin.knownY ? origin.y : 0)) * zoom;
+    });
     elements.canvasDiagnosticsToggle.addEventListener('click', () => {
       showCanvasDiagnostics = !showCanvasDiagnostics;
       syncCanvasDiagnostics();
@@ -112,8 +184,19 @@
       hideDialogTooltip();
     });
     elements.canvasViewport.addEventListener('keydown', onCanvasKeyDown);
+    for (const type of ['mousedown', 'click', 'dblclick']) {
+      elements.dialogCanvas.addEventListener(type, cycleCanvasSelection, true);
+    }
     window.addEventListener('mousemove', onDragMove);
     window.addEventListener('mouseup', finishDrag);
+  }
+
+  function updatePresets(names, selected = elements.presetList.value) {
+    const list = elements.presetList;
+    list.replaceChildren(new Option('选择方案', ''));
+    for (const name of names) list.add(new Option(name, name));
+    list.value = names.includes(selected) ? selected : '';
+    elements.presetLoad.disabled = elements.presetDelete.disabled = !list.value;
   }
 
   function loadModel(nextModel, geeOffsetHelp, preserveDrafts, previewRevision, navigatePageId) {
@@ -126,11 +209,22 @@
       || model.functionLabel !== nextModel?.functionLabel
     ));
     const previousControlSnapshots = new Map((model?.scenes || []).flatMap(scene => (scene.elements || []).map(e => [e.id, JSON.stringify(e.localControlState)])));
+    if (modelIdentityChanged || model?.documentVersion !== nextModel.documentVersion) {
+      hiddenLayers.clear();
+      lockedLayers.clear();
+    }
+    const modeChanged = model?.previewMode !== nextModel.previewMode;
+    if (modeChanged) selectedElementId = '';
     model = nextModel;
+    document.body.classList.toggle('run-mode', isRunMode());
+    document.body.classList.toggle('layout-mode', model.previewMode === 'layout');
+    elements.runMode.setAttribute('aria-pressed', String(isRunMode()));
+    elements.layoutMode.setAttribute('aria-pressed', String(!isRunMode()));
+    elements.reroll.classList.toggle('hidden', !model.hasRandomSamples);
     componentState = null;
     rebuildTemplateDraftGroups();
     if (elements.previewBackButton) elements.previewBackButton.disabled = !model.previewNavigation?.calls?.length;
-    if (modelIdentityChanged) currentPageId = '';
+    if (modelIdentityChanged || modeChanged) currentPageId = '';
     if (navigatePageId && model.pages.some(page => page.id === navigatePageId)) {
       currentPageId = navigatePageId;
       selectedElementId = '';
@@ -158,6 +252,7 @@
       runtimeActionStates = new Map();
       countdownStates = new Map();
       animationStates = new Map();
+      resetPlaybackClock();
       itemLightStates = new Map();
     } else {
       drafts = new Map([...drafts].filter(([id]) => validDraftKeys.has(id)));
@@ -199,8 +294,10 @@
     for (const scene of model.scenes || []) {
       for (const element of scene.elements || []) initializeControlRuntime(element);
     }
-    const availablePages = new Set((model.pages || []).map(page => page.id));
-    if (!availablePages.has(currentPageId)) currentPageId = preferredPage()?.id || '';
+    const availablePages = visiblePages();
+    if (isRunMode() && navigatePageId && model.previewNavigation?.activeLabel) {
+      currentPageId = preferredPage()?.id || '';
+    } else if (!availablePages.some(page => page.id === currentPageId)) currentPageId = preferredPage()?.id || '';
     elements.functionTitle.textContent = model.functionLabel || 'NPC 界面';
     elements.fileTitle.textContent = model.fileName || '';
     elements.fileTitle.title = model.filePath || '';
@@ -282,6 +379,8 @@
       const preview = element.animationPreview;
       const signature = [
         preview.variant,
+        element.assetRef?.willIndex,
+        element.assetRef?.imageIndex,
         preview.frameCount,
         preview.previewIntervalMs,
         preview.repeatCount,
@@ -292,7 +391,7 @@
       if (!current || current.signature !== signature) {
         animationStates.set(element.id, {
           signature,
-          startedAt: Date.now(),
+          elapsed: 0,
           frameIndex: 0,
           completedLoops: 0,
           status: preview.staticFirstFrameOnly ? 'static-first-frame' : 'ready',
@@ -519,12 +618,73 @@
     }[command] || '未知 #ACT 界面动作';
   }
 
+  function syncLayerSelection() {
+    for (const row of elements.layerList.children) {
+      row.classList.toggle('is-selected', row.dataset.layerId === selectedElementId);
+    }
+  }
+
+  function renderLayers() {
+    const items = (currentScene()?.elements || []).filter(item =>
+      !['gom-full', 'gom-oninit', 'gom-onclick'].includes(item.statementId));
+    elements.layerSection.classList.toggle('hidden', isRunMode() || !items.length);
+    elements.layerCount.textContent = String(items.length);
+    if (!elements.layerSection.open || isRunMode()) return;
+    const query = elements.layerSearch.value.toLowerCase().trim();
+    const nodes = document.createDocumentFragment();
+    for (const item of items.reverse()) {
+      const {id} = item;
+      const caption = [item.lineNumber, item.text || item.itemPreview?.label || item.token].filter(Boolean).join(' · ');
+      if (query && ![caption, item.raw, item.token].join(' ').toLowerCase().includes(query)) continue;
+      const row = document.createElement('div');
+      row.dataset.layerId = id;
+      const button = (text, title, listener) => {
+        const node = document.createElement('button');
+        node.title = title;
+        node.textContent = text;
+        node.onclick = listener;
+        row.append(node);
+        return node;
+      };
+      button(caption, item.raw, () => {
+        selectElement(id, false);
+        canvasNode(id)?.scrollIntoView({block: 'center', inline: 'center'});
+      });
+      for (const [state, off, on, tooltip] of [[hiddenLayers, '隐', '显', '隐藏或显示'], [lockedLayers, '锁', '解', '锁定或解锁']]) {
+        const btn = button(state.has(id) ? on : off, tooltip, () => {
+          if (!state.delete(id)) state.add(id);
+          btn.textContent = state.has(id) ? on : off;
+          btn.setAttribute('aria-pressed', String(state.has(id)));
+          if (state === hiddenLayers) refreshComponentVisibility();
+          else canvasNode(id)?.classList.toggle('locked', !item.editable || state.has(id));
+          if (selectedElementId === id) renderInspector();
+        });
+        btn.setAttribute('aria-pressed', String(state.has(id)));
+      }
+      nodes.append(row);
+    }
+    elements.layerList.replaceChildren(nodes);
+    syncLayerSelection();
+  }
+
+  function visiblePages() {
+    const pages = model?.pages || [];
+    if (!isRunMode()) return pages;
+    const target = model.previewNavigation?.activeLabel?.toUpperCase();
+    const rendered = pages.filter(page => page.elements?.length || page.background || page.addDlgWindow
+      || (target && page.sourceLabel.toUpperCase() === target));
+    if (rendered.length) return rendered;
+    const active = (model.previewNavigation?.activeLabel || model.functionLabel || '').toUpperCase();
+    return pages.filter(page => page.sourceLabel.toUpperCase() === active);
+  }
+
   function renderSceneList() {
     elements.sceneList.textContent = '';
-    const pages = model?.pages || [];
+    const pages = visiblePages();
     elements.sceneCount.textContent = String(pages.length);
     for (const page of pages) elements.sceneList.appendChild(createPageButton(page));
     renderPreviewInputs();
+    elements.presetSection.classList.toggle('hidden', !model.previewInputs?.length && !model.hasRandomSamples && elements.presetList.length <= 1);
   }
 
   function renderPreviewInputs() {
@@ -575,7 +735,10 @@
       row.querySelector('.preview-input-type').textContent = {
         flag: '开关', number: '数字', text: '文字', list: '列表', dictionary: '字典',
       }[item.kind] || '文字';
-      if (item.scenario) row.querySelector('.preview-input-type').textContent = { job: '职业', namelist: '名单', title: '称号', hero: '英雄', equipment: item.kind === 'number' ? '穿戴数量' : item.equipmentSlot?.label || '穿戴' }[item.scenario] || '开关';
+      if (item.scenario) row.querySelector('.preview-input-type').textContent = {
+        job: '职业', namelist: '名单', title: '称号', hero: '英雄', count: '模拟数量',
+        equipment: item.equipmentSlot?.label || (item.kind === 'number' ? '穿戴数量' : '穿戴'),
+      }[item.scenario] || '开关';
       const description = row.querySelector('.preview-input-description');
       description.textContent = [item.description,
         item.typeUncertain ? '引擎资料未确定类型，暂按文字输入；不会执行服务器查询。' : '',
@@ -673,7 +836,7 @@
         }
       } else input.type = item.kind === 'flag' ? 'checkbox' : 'text';
       if (item.kind === 'number') input.inputMode = 'decimal';
-      if (item.scenario === 'equipment' && item.kind === 'number') input.inputMode = 'numeric';
+      if (['equipment','count'].includes(item.scenario) && item.kind === 'number') input.inputMode = 'numeric';
       input.maxLength = 4096;
       input.setAttribute('aria-label', item.scenario === 'title' ? `拥有称号 ${item.name.slice(6, -1)}` : item.scenario === 'equipment' ? `穿戴 ${item.equipmentName || item.name.slice(5,-1)}` : item.name);
       if (item.scenario === 'hero') input.setAttribute('aria-label', '英雄在场');
@@ -691,7 +854,7 @@
         const value = item.kind === 'flag' ? (input.checked ? '1' : '0') : input.value;
         if (item.scenario === 'job' && value === '') { submit(null); return; }
         if (item.kind === 'number' && value.trim() === '') { submit(null); return; }
-        if (item.scenario === 'equipment' && item.kind === 'number' && (!/^\d+$/.test(value) || Number(value) > 2147483647)) {
+        if (['equipment','count'].includes(item.scenario) && item.kind === 'number' && (!/^\d{1,10}$/.test(value) || Number(value) > 2147483647)) {
           error(input, '请输入 0 至 2147483647 的整数');
           return;
         }
@@ -1004,6 +1167,8 @@
 
 
   function resetPreviewState() {
+    hiddenLayers.clear();
+    lockedLayers.clear();
     componentState = null;
     for (const input of elements.previewInputList?.querySelectorAll('input, [data-preview-draft]') || []) {
       input.dataset.previewDraft = 'false';
@@ -1023,6 +1188,7 @@
     runtimeActionStates = new Map();
     countdownStates = new Map();
     animationStates = new Map();
+    resetPlaybackClock();
     itemLightStates = new Map();
     for (const scene of model?.scenes || []) {
       for (const element of scene.elements || []) {
@@ -1044,6 +1210,7 @@
     closeLocalInputDialog();
     const scene = currentScene();
     clearAnimationTimers();
+    renderLayers();
     hideDialogTooltip();
     elements.dialogCanvas.textContent = '';
     const origin = document.createElement('div');
@@ -1059,17 +1226,11 @@
       ? '对话框原点 0,0'
       : knownOriginAxes === 1 ? '对话框原点仅一轴可静态确定' : '画布原点 0,0';
     elements.dialogCanvas.appendChild(origin);
-    const width = model?.canvasWidth || 800;
-    const height = model?.canvasHeight || 600;
-    elements.dialogCanvas.style.width = `${width}px`;
-    elements.dialogCanvas.style.height = `${height}px`;
-    elements.canvasStage.style.width = `${Math.round(width * zoom)}px`;
-    elements.canvasStage.style.height = `${Math.round(height * zoom)}px`;
-    elements.dialogCanvas.style.transform = `scale(${zoom})`;
-    elements.canvasSize.textContent = `${width} × ${height}`;
-    elements.zoomValue.textContent = `${Math.round(zoom * 100)}%`;
+    elements.emptyRun.classList.toggle('hidden', !isRunMode() || Boolean(scene?.elements.length || scene?.background || scene?.addDlgWindow));
+    resizeCanvasToContents();
 
     if (!scene) {
+      refreshPlaybackUI();
       elements.sceneTitle.textContent = '当前页面没有可显示的界面';
       elements.conditionText.textContent = '';
       elements.conditionSection.classList.add('hidden');
@@ -1098,11 +1259,19 @@
         }
       }
     }
+    const rendered = [];
     for (const element of scene.elements || []) {
       if (['gom-full', 'gom-oninit', 'gom-onclick'].includes(element.statementId)) continue;
-      renderCanvasElement(componentWithImages(element), scene);
+      rendered.push({ element, wrapper: renderCanvasElement(componentWithImages(element), scene) });
+    }
+    refreshPaintGeometry(rendered, scene);
+    if (document.fonts?.status === 'loading') {
+      document.fonts.ready.then(() => {
+        if (origin.isConnected) refreshPaintGeometry(rendered, scene);
+      });
     }
     refreshComponentVisibility();
+    schedulePlayback();
     renderVariableList(scene);
     renderDiagnostics(scene);
   }
@@ -1135,19 +1304,20 @@
   }
 
   function refreshComponentVisibility() {
-    if (!componentState?.hidden.size && !componentState?.clicks.size) return;
+    if (!componentState) return;
     const byId = new Map(componentState.scene.elements.map(element => [element.id, element]));
     for (const wrapper of elements.dialogCanvas.querySelectorAll('[data-element-id]')) {
       let item = byId.get(wrapper.dataset.elementId);
       const seen = new Set();
       let hidden = false;
       while (item && !seen.has(item.id)) {
-        if (componentState.hidden.has(item.id)) { hidden = true; break; }
+        if (componentState.hidden.has(item.id) || (!isRunMode() && hiddenLayers.has(item.id))) { hidden = true; break; }
         seen.add(item.id);
         item = byId.get(item.parentElementId);
       }
       wrapper.style.visibility = hidden ? 'hidden' : '';
     }
+    syncSelectionOutline();
   }
 
   function renderVariableList(scene) {
@@ -1779,7 +1949,7 @@
     const visualSize = elementVisualSize(element);
     const canvasBox = elementCanvasBox(element, position, visualSize);
     const wrapper = document.createElement('div');
-    wrapper.className = `canvas-element kind-${element.kind}${element.editable ? '' : ' locked'}${selectedElementId === element.id ? ' selected' : ''}`;
+    wrapper.className = `canvas-element kind-${element.kind}${canEditPosition(element) ? '' : ' locked'}${selectedElementId === element.id ? ' selected' : ''}`;
     wrapper.dataset.elementId = element.id;
     if (element.sizePreview?.width?.mode) {
       wrapper.dataset.sizeWidthMode = element.sizePreview.width.mode;
@@ -1846,7 +2016,10 @@
     } else if (element.kind === 'button' && hasReadyInteractiveAsset(element)) {
       renderInteractiveAsset(element, wrapper);
     } else if (element.asset?.status === 'ready' && element.asset.url) {
-      wrapper.appendChild(createAssetImage(element.asset, element.token));
+      const image = createAssetImage(element.asset, element.token);
+      // Legacy IMG already includes its asset offset in the selectable box.
+      if (offsetImageBox(element)) image.style.left = image.style.top = '0px';
+      wrapper.appendChild(image);
     } else {
       wrapper.appendChild(createElementPlaceholder(genericElementPlaceholderText(element)));
     }
@@ -1854,7 +2027,7 @@
     if (element.assetStateDiagnostics) renderAssetStateDiagnostics(element, wrapper);
     if (element.addButtonPreview) renderAddButtonPreview(element, wrapper);
     const localMarkers = componentState?.clicks.get(element.id);
-    if (localMarkers) {
+    if (localMarkers && model.previewMode !== 'layout') {
       wrapper.style.cursor = 'pointer';
       wrapper.addEventListener('click', () => {
         if (suppressedRuntimeActionClick?.id === element.id && performance.now() <= suppressedRuntimeActionClick.until) return;
@@ -1874,26 +2047,32 @@
       selectElement(element.id);
     });
     elements.dialogCanvas.appendChild(wrapper);
-    expandLocalTextPreviewHitArea(wrapper);
-    // Text measurement may enlarge the hit surface. Clip its final dimensions,
-    // in the same scene coordinate space as every ancestor viewport.
-    applyListViewportClip(element, wrapper, {
-      ...canvasBox,
-      width: Number.parseFloat(wrapper.style.width) || canvasBox.width,
-      height: Number.parseFloat(wrapper.style.height) || canvasBox.height,
-    }, scene);
+    return wrapper;
   }
 
-  function expandLocalTextPreviewHitArea(wrapper) {
-    if ((wrapper.dataset.localTextPreview !== 'true' && wrapper.dataset.clientTextPreview !== 'true'
-      && wrapper.dataset.clientAtlasPreview !== 'true')
-      || wrapper.classList.contains('text-scroll-preview')) return;
+  // Read the final browser fonts in one pass. Neither the source layout nor
+  // the client viewport is enlarged by these editor-only measurements.
+  function refreshPaintGeometry(rendered, scene) {
+    const sizes = rendered.map(({ element, wrapper }) => measureTextHitArea(element, wrapper));
+    rendered.forEach(({ element, wrapper }, index) => {
+      const size = sizes[index];
+      if (size) {
+        wrapper.style.width = `${size.width}px`;
+        wrapper.style.height = `${size.height}px`;
+        wrapper.dataset.localTextPreviewBox = `${size.width}x${size.height}`;
+      }
+      if (element.parentElementId) applyListViewportClip(element, wrapper, canvasNodeBox(wrapper), scene);
+    });
+    resizeCanvasToContents();
+  }
+
+  function measureTextHitArea(element, wrapper) {
     const clientAtlas = wrapper.dataset.clientAtlasPreview === 'true';
-    const label = clientAtlas ? wrapper : wrapper.querySelector('.styled-text-preview');
+    if ((!clientAtlas && element.kind !== 'text') || wrapper.classList.contains('text-scroll-preview')) return;
+    const label = clientAtlas ? wrapper : wrapper.querySelector('.element-text');
     if (!label) return;
     const labelRect = label.getBoundingClientRect();
-    const currentWidth = Number.parseFloat(wrapper.style.width) || 0;
-    const currentHeight = Number.parseFloat(wrapper.style.height) || 0;
+    const { width: currentWidth, height: currentHeight } = elementVisualSize(element);
     const renderScale = Number(zoom) > 0 ? Number(zoom) : 1;
     // Atlas diagnostics are opt-in overlays, not part of the display hit box.
     // Measuring wrapper.scrollWidth would include their long off-box captions.
@@ -1906,48 +2085,63 @@
     const paintHeight = clientAtlas
       ? Math.max(0, ...paintRects.map(rect => (rect.bottom - labelRect.top) / renderScale))
       : label.scrollHeight;
-    const width = Math.ceil(Math.max(
+    const width = dialogControlUsesDeclaredSize(element, 'width') ? currentWidth : Math.ceil(Math.max(
       currentWidth,
       paintWidth,
       labelRect.width / renderScale
     ));
-    const height = Math.ceil(Math.max(
+    const height = dialogControlUsesDeclaredSize(element, 'height') ? currentHeight : Math.ceil(Math.max(
       currentHeight,
       paintHeight,
       labelRect.height / renderScale
     ));
-    if (width > currentWidth) wrapper.style.width = `${width}px`;
-    if (height > currentHeight) wrapper.style.height = `${height}px`;
+    return { width, height };
+  }
 
-    const currentCanvasWidth = Number.parseFloat(elements.dialogCanvas.style.width) || 0;
-    const currentCanvasHeight = Number.parseFloat(elements.dialogCanvas.style.height) || 0;
-    const wrapperLeft = Number.parseFloat(wrapper.style.left) || 0;
-    const wrapperTop = Number.parseFloat(wrapper.style.top) || 0;
-    const canvasFrameWidth = Math.max(
-      0,
-      elements.dialogCanvas.offsetWidth - elements.dialogCanvas.clientWidth
-    );
-    const canvasFrameHeight = Math.max(
-      0,
-      elements.dialogCanvas.offsetHeight - elements.dialogCanvas.clientHeight
-    );
-    const canvasWidth = Math.ceil(Math.max(
-      currentCanvasWidth,
-      wrapperLeft + width + canvasFrameWidth
-    ));
-    const canvasHeight = Math.ceil(Math.max(
-      currentCanvasHeight,
-      wrapperTop + height + canvasFrameHeight
-    ));
-    if (canvasWidth > currentCanvasWidth) {
-      elements.dialogCanvas.style.width = `${canvasWidth}px`;
-      elements.canvasStage.style.width = `${Math.round(canvasWidth * renderScale)}px`;
+  function canvasNodeBox(node) {
+    return {
+      x: Number.parseFloat(node.style.left) || 0, y: Number.parseFloat(node.style.top) || 0,
+      width: Number.parseFloat(node.style.width) || 0, height: Number.parseFloat(node.style.height) || 0,
+    };
+  }
+
+  function resizeCanvasToContents() {
+    const canvas = elements.dialogCanvas;
+    let left = 0, top = 0, right = model?.canvasWidth || 800, bottom = model?.canvasHeight || 600;
+    for (const node of canvas.children) {
+      if (node.dataset.listClip === 'outside' || node.classList.contains('canvas-origin')
+        || node.classList.contains('coordinate-binding-handle')
+        || node.classList.contains('canvas-selection-outline')) continue;
+      const box = canvasNodeBox(node);
+      if (!box.width || !box.height) continue;
+      const bg = node.classList.contains('dialog-background-preview') && node.querySelector('.dialog-background');
+      const dx = bg ? Number.parseFloat(bg.style.left) || 0 : 0;
+      const dy = bg ? Number.parseFloat(bg.style.top) || 0 : 0;
+      left = Math.min(left, box.x + Math.min(dx, 0) + Number(node.dataset.listClipLeft || 0) - 4);
+      top = Math.min(top, box.y + Math.min(dy, 0) + Number(node.dataset.listClipTop || 0) - 4);
+      right = Math.max(right, box.x + box.width + Math.max(dx, 0) - Number(node.dataset.listClipRight || 0) + 6);
+      bottom = Math.max(bottom, box.y + box.height + Math.max(dy, 0) - Number(node.dataset.listClipBottom || 0) + 6);
     }
-    if (canvasHeight > currentCanvasHeight) {
-      elements.dialogCanvas.style.height = `${canvasHeight}px`;
-      elements.canvasStage.style.height = `${Math.round(canvasHeight * renderScale)}px`;
-    }
-    wrapper.dataset.localTextPreviewBox = `${width}x${height}`;
+    // Bound each side to the parser's maximum. Negative positions get extra
+    // stage space, while the drag delta and saved coordinates stay untouched.
+    canvasInsetX = left < -4 ? Math.min(4096, Math.ceil(-left)) : 0;
+    canvasInsetY = top < -4 ? Math.min(4096, Math.ceil(-top)) : 0;
+    const width = canvasInsetX + Math.min(4096, Math.ceil(right));
+    const height = canvasInsetY + Math.min(4096, Math.ceil(bottom));
+    canvas.style.setProperty('--canvas-inset-x', `${canvasInsetX}px`);
+    canvas.style.setProperty('--canvas-inset-y', `${canvasInsetY}px`);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    applyCanvasZoom(width, height);
+    elements.canvasSize.textContent = `${width} × ${height}`;
+    syncSelectionOutline();
+  }
+
+  function applyCanvasZoom(width, height) {
+    elements.dialogCanvas.style.transform = `scale(${zoom})`;
+    elements.zoomValue.textContent = `${Math.round(zoom * 100)}%`;
+    elements.canvasStage.style.width = `${Math.ceil(width * zoom)}px`;
+    elements.canvasStage.style.height = `${Math.ceil(height * zoom)}px`;
   }
 
   function visualPositionFor(element, position) {
@@ -2204,7 +2398,7 @@
       && !element.menuPreview
       && !element.sliderPreview
       && !element.inputPreview;
-    if (!ownsHitArea || !hasAction || !interactiveTrigger) return;
+    if (!ownsHitArea || !hasAction || !interactiveTrigger || model.previewMode === 'layout' || element.executionPreview) return;
 
     // A disabled full-size button still wins elementFromPoint() and prevents
     // the canvas wrapper from receiving selection/drag events. A blocked
@@ -2324,6 +2518,7 @@
   }
 
   function simulateRuntimeAction(element, wrapper, trigger) {
+    if (model?.previewMode === 'layout') return;
     if (element.executionPreview) return;
     captureVisibleInputValues();
     if (element.localPopupInput && trigger === 'click') {
@@ -3149,17 +3344,13 @@
       const wrapper = node.closest('[data-element-id]');
       if (wrapper) wrappers.add(wrapper);
     }
+    const changed = [];
     for (const wrapper of wrappers) {
       clientAtlasRefreshers.get(wrapper)?.();
-      expandLocalTextPreviewHitArea(wrapper);
       const element = findElement(wrapper.dataset.elementId);
-      if (element) applyListViewportClip(element, wrapper, {
-        x: Number.parseFloat(wrapper.style.left) || 0,
-        y: Number.parseFloat(wrapper.style.top) || 0,
-        width: Number.parseFloat(wrapper.style.width) || 0,
-        height: Number.parseFloat(wrapper.style.height) || 0,
-      }, currentScene());
+      if (element) changed.push({ element, wrapper });
     }
+    if (changed.length) refreshPaintGeometry(changed, currentScene());
   }
 
   // Same documented units and approximate fractional convention as static Text.
@@ -3687,7 +3878,8 @@
       ? element.animationFrames
       : element.asset ? [element.asset] : [];
     const readyCount = frames.filter(frame => frame?.status === 'ready' && frame.url).length;
-    const missingCount = Math.max(0, frames.length - readyCount);
+    const blankCount = frames.filter(frame => frame?.blank === true).length;
+    const missingCount = Math.max(0, frames.length - readyCount - blankCount);
     const scale = Number(preview.scale) > 0 ? Number(preview.scale) : 1;
     const useOffsets = preview.offsetPolicy === 'asset'
       || (preview.offsetPolicy === 'switch' && Number(preview.repairMode) === 1);
@@ -3697,7 +3889,7 @@
       ? Math.floor(Number(preview.repeatCount)) : 0;
     const interval = Math.max(16, Number(preview.previewIntervalMs) || 100);
     const state = animationStates.get(element.id) || {
-      startedAt: Date.now(), frameIndex: 0, completedLoops: 0, status: 'ready',
+      elapsed: 0, frameIndex: 0, completedLoops: 0, status: 'ready',
     };
     animationStates.set(element.id, state);
 
@@ -3705,6 +3897,7 @@
     wrapper.dataset.animationFrameCount = String(Number(preview.frameCount) || frames.length);
     wrapper.dataset.animationSlotCount = String(frames.length);
     wrapper.dataset.animationReadyCount = String(readyCount);
+    wrapper.dataset.animationBlankCount = String(blankCount);
     wrapper.dataset.animationMissingCount = String(missingCount);
     wrapper.dataset.animationRepeat = String(finiteRepeats);
     wrapper.dataset.animationCompletedLoops = String(Number(state.completedLoops) || 0);
@@ -3770,6 +3963,8 @@
       state.frameIndex = index;
       wrapper.dataset.animationCurrentFrame = String(index);
       wrapper.dataset.animationCompletedLoops = String(Number(state.completedLoops) || 0);
+      wrapper.classList.remove('animation-complete-hidden');
+      if (titleNode) titleNode.hidden = !readyDialogAsset(frame);
       if (frame?.status === 'ready' && frame.url) {
         const offsetX = useOffsets ? Number(frame.offsetX) || 0 : 0;
         const offsetY = useOffsets ? Number(frame.offsetY) || 0 : 0;
@@ -3790,9 +3985,9 @@
         wrapper.dataset.animationFrameOffsetY = String(offsetY);
       } else {
         image.hidden = true;
-        missing.hidden = false;
-        missing.textContent = frame?.message || `动画第 ${index + 1} 帧素材缺失`;
-        wrapper.dataset.animationFrameStatus = frame?.status || 'missing';
+        missing.hidden = frame?.blank === true;
+        missing.textContent = missing.hidden ? '' : frame?.message || `动画第 ${index + 1} 帧素材缺失`;
+        wrapper.dataset.animationFrameStatus = missing.hidden ? 'blank' : frame?.status || 'missing';
         delete wrapper.dataset.animationFrameOffsetX;
         delete wrapper.dataset.animationFrameOffsetY;
       }
@@ -3811,24 +4006,6 @@
         wrapper.classList.add('animation-complete-hidden');
       }
     };
-    const updateFromElapsedTime = () => {
-      if (frames.length === 0) return;
-      const elapsed = Math.max(0, Date.now() - Number(state.startedAt || Date.now()));
-      const elapsedTicks = Math.max(0, Math.floor(elapsed / interval));
-      const completionTicks = finiteRepeats > 0 ? frames.length * finiteRepeats : 0;
-      if (completionTicks > 0 && elapsedTicks >= completionTicks) {
-        state.completedLoops = finiteRepeats;
-        state.frameIndex = Math.max(0, frames.length - 1);
-        applyFrame(state.frameIndex);
-        complete();
-        return;
-      }
-      state.completedLoops = frames.length > 0 ? Math.floor(elapsedTicks / frames.length) : 0;
-      state.status = 'playing';
-      wrapper.dataset.animationStatus = state.status;
-      applyFrame(frames.length > 0 ? elapsedTicks % frames.length : 0);
-    };
-
     if (frames.length === 0) {
       image.hidden = true;
       missing.hidden = false;
@@ -3842,18 +4019,113 @@
       applyFrame(0);
       return;
     }
-    updateFromElapsedTime();
-    if (String(state.status).startsWith('complete')) return;
     if (frames.length === 1 && finiteRepeats === 0) {
       state.status = 'static-single-frame';
       wrapper.dataset.animationStatus = state.status;
+      applyFrame(0);
       return;
     }
-    const timer = window.setInterval(updateFromElapsedTime, interval);
-    animationTimers.push(timer);
+    playbackTracks.set(element.id, {
+      state, frames, interval, finiteRepeats, firstIndex: element.assetRef?.imageIndex,
+      paint(index) {
+        state.status = 'playing';
+        wrapper.dataset.animationStatus = state.status;
+        applyFrame(index);
+      },
+      complete,
+    });
+  }
+
+  // One monotonic clock per visible scene. Only tracks at their next boundary
+  // repaint. Pausing and finite completion leave no outstanding frame timer.
+  function advancePlayback() {
+    const now = performance.now();
+    const delta = playback.paused ? 0 : Math.max(0, now - playback.lastTime) * playback.rate;
+    for (const track of playbackTracks.values()) {
+      if (!track.finished) track.state.elapsed += delta;
+    }
+    playback.lastTime = now;
+  }
+
+  function schedulePlayback() {
+    window.clearTimeout(playback.timer);
+    playback.lastTime = performance.now();
+    let next = Infinity;
+    for (const track of playbackTracks.values()) {
+      const { state, frames, interval, finiteRepeats } = track;
+      const tick = Math.floor(state.elapsed / interval);
+      const complete = !playback.loop && finiteRepeats && tick >= frames.length * finiteRepeats;
+      const index = complete ? frames.length - 1 : tick % frames.length;
+      state.completedLoops = complete ? finiteRepeats : Math.floor(tick / frames.length);
+      state.frameIndex = index;
+      if (track.tick !== tick || track.finished !== Boolean(complete)) {
+        track.tick = tick;
+        track.finished = Boolean(complete);
+        track.paint(index);
+        if (complete) track.complete();
+      }
+      if (!complete) next = Math.min(next, (tick + 1) * interval - state.elapsed);
+    }
+    if (!playback.paused && Number.isFinite(next)) {
+      playback.timer = window.setTimeout(() => {
+        advancePlayback();
+        schedulePlayback();
+      }, Math.max(1, Math.ceil(next / playback.rate)));
+    }
+    refreshPlaybackUI();
+  }
+
+  function selectedTrack() {
+    return playbackTracks.get(selectedElementId) || playbackTracks.values().next().value;
+  }
+
+  function playbackInfo() {
+    const track = selectedTrack();
+    const slot = track?.state.frameIndex ?? 0;
+    const asset = track?.frames[slot];
+    return {
+      paused: playback.paused || (Boolean(track) && [...playbackTracks.values()].every(item => item.finished)),
+      rate: playback.rate, loop: playback.loop, frame: track ? slot + 1 : 0, count: track?.frames.length || 0,
+      index: Number.isFinite(track?.firstIndex) ? track.firstIndex + slot : undefined,
+      archiveLabel: asset?.archiveLabel, offsetX: asset?.offsetX, offsetY: asset?.offsetY,
+      status: asset?.blank ? 'blank' : asset?.status,
+    };
+  }
+
+  function setPlayback(action, value) {
+    advancePlayback();
+    const track = selectedTrack();
+    if (action === 'toggle') action = playbackInfo().paused ? 'play' : 'pause';
+    if (action === 'play' || action === 'pause') {
+      playback.paused = action === 'pause';
+      if (!playback.paused) {
+        for (const item of playbackTracks.values()) if (item.finished) item.state.elapsed = 0;
+      }
+    } else if (action === 'rate' && Number(value) > 0) {
+      playback.rate = Math.min(8, Math.max(.1, Number(value)));
+    } else if (action === 'loop') {
+      playback.loop = value === undefined ? !playback.loop : Boolean(value);
+    } else if (action === 'reset') {
+      for (const item of playbackTracks.values()) item.state.elapsed = 0;
+    } else if (track && ['previous', 'next', 'frame'].includes(action)) {
+      playback.paused = true;
+      const count = track.frames.length;
+      const index = action === 'frame'
+        ? Math.min(count - 1, Math.max(0, (Math.trunc(Number(value)) || 1) - 1))
+        : (track.state.frameIndex + count + (action === 'next' ? 1 : -1)) % count;
+      track.state.elapsed = index * track.interval;
+    }
+    schedulePlayback();
+  }
+
+  function resetPlaybackClock() {
+    Object.assign(playback, { paused: false, rate: 1, loop: false });
   }
 
   function clearAnimationTimers() {
+    window.clearTimeout(playback.timer);
+    advancePlayback();
+    playbackTracks.clear();
     for (const timer of animationTimers) window.clearInterval(timer);
     animationTimers = [];
   }
@@ -4366,8 +4638,21 @@
     return baseWidth * fontSize / 12;
   }
 
+  function offsetImageBox(element) {
+    return (element.statementId === 'img-relative' || element.statementId === 'img-absolute')
+      && element.kind === 'image' && !element.imagePreview && readyDialogAsset(element.asset);
+  }
+
   function elementCanvasBox(element, position, visualSize) {
     const size = visualSize || elementVisualSize(element);
+    if (offsetImageBox(element)) {
+      return {
+        x: position.x + (Number(element.asset.offsetX) || 0),
+        y: position.y + (Number(element.asset.offsetY) || 0),
+        width: Number(element.asset.width) || size.width,
+        height: Number(element.asset.height) || size.height,
+      };
+    }
     const preview = element.modelPreview;
     const animationPreview = element.animationPreview;
     const bounds = preview?.bounds || animationPreview?.bounds;
@@ -4421,6 +4706,8 @@
       wrapper.style.clipPath = 'inset(100%)';
     } else if (partial) {
       wrapper.style.clipPath = `inset(${roundListClip(top)}px ${roundListClip(right)}px ${roundListClip(bottom)}px ${roundListClip(left)}px)`;
+    } else {
+      wrapper.style.clipPath = '';
     }
   }
 
@@ -4671,7 +4958,7 @@
       wrapper.appendChild(runtime);
     }
     if (preview.quantity !== undefined && Number.isFinite(Number(preview.quantity))
-      && !(Number(preview.quantity) === 0 && (geeItemShow || ['item-show', 'newui-itemshow-996pc'].includes(element.statementId)))) {
+      && !(Number(preview.quantity) === 0 && (geeItemShow || ['item-show', 'item-show-relative-compat', 'newui-itemshow-996pc'].includes(element.statementId)))) {
       const quantity = document.createElement('span');
       quantity.className = 'item-quantity';
       quantity.textContent = itemQuantityText(preview.quantity, preview.compactQuantity);
@@ -4910,12 +5197,14 @@
     const background = layerFor(element, 'background');
     const fill = layerFor(element, 'progress');
     const thumb = layerFor(element, 'thumb');
-    const progressFrames = (element.animationFrames || [])
-      .filter(frame => frame?.status === 'ready' && frame.url);
+    // Keep the original slots. Filtering missing or transparent images here
+    // would shift every later frame and shorten the loop.
+    const progressFrames = element.animationFrames || [];
     const requestedFrameCount = Number(progress.frameCount);
     if (Number.isFinite(requestedFrameCount) && requestedFrameCount > 0) {
       wrapper.dataset.progressFrameCount = String(Math.trunc(requestedFrameCount));
-      wrapper.dataset.progressFrameReadyCount = String(progressFrames.length);
+      wrapper.dataset.progressFrameReadyCount = String(progressFrames.filter(readyDialogAsset).length);
+      wrapper.dataset.progressFrameBlankCount = String(progressFrames.filter(frame => frame?.blank === true).length);
     }
     if (progress.frameInterval !== undefined) {
       wrapper.dataset.progressFrameInterval = String(progress.frameInterval);
@@ -4947,18 +5236,25 @@
       wrapper.appendChild(createAssetImage(background.asset, '进度条底图', 'asset-image progress-background-image'));
       rendered = true;
     }
-    const initialFill = progressFrames[0]
-      || (fill?.asset?.status === 'ready' && fill.asset.url ? fill.asset : undefined);
-    if (initialFill) {
-      fillImage = createAssetImage(initialFill, '进度条图片', 'asset-image progress-fill-image');
+    const initialFill = progressFrames.length ? progressFrames[0] : fill?.asset;
+    if (progressFrames.length || readyDialogAsset(initialFill)) {
+      fillImage = document.createElement('img');
+      fillImage.className = 'asset-image progress-fill-image';
+      fillImage.draggable = false;
       const showFrame = (frame, index) => {
+        fillImage.dataset.progressFrameIndex = String(index);
+        fillImage.dataset.progressFrameStatus = frame?.blank ? 'blank' : frame?.status || 'missing';
+        fillImage.hidden = !readyDialogAsset(frame);
+        if (fillImage.hidden) {
+          fillImage.alt = '';
+          fillImage.removeAttribute('src');
+          return;
+        }
         fillImage.src = frame.url;
         fillImage.alt = frame.archiveLabel || '进度条图片';
         fillImage.style.left = `${(frame.offsetX || 0) + (progress.offsetX || 0)}px`;
         fillImage.style.top = `${(frame.offsetY || 0) + (progress.offsetY || 0)}px`;
-        fillImage.dataset.progressFrameIndex = String(index);
       };
-      showFrame(initialFill, 0);
       fillImage.style.clipPath = progressClipPath(
         localRange && !localRangeDrawable ? undefined : progress.ratio,
         progress.direction
@@ -4969,13 +5265,16 @@
       const intervalDynamic = dynamicFields.includes('frame-interval');
       if (progressBlocked === 'none'
         && progressFrames.length > 1 && frameInterval > 0 && !intervalDynamic) {
-        let frameIndex = 0;
-        const timer = window.setInterval(() => {
-          frameIndex = (frameIndex + 1) % progressFrames.length;
-          showFrame(progressFrames[frameIndex], frameIndex);
-        }, Math.max(16, frameInterval));
-        animationTimers.push(timer);
-      }
+        const firstIndex = fill?.assetRef?.imageIndex;
+        const signature = `progress|${fill?.assetRef?.willIndex}|${firstIndex}|${progressFrames.length}|${frameInterval}`;
+        const previous = animationStates.get(element.id);
+        const state = previous?.signature === signature ? previous : { signature, elapsed: 0, frameIndex: 0 };
+        animationStates.set(element.id, state);
+        playbackTracks.set(element.id, {
+          state, firstIndex, frames: progressFrames, interval: Math.max(16, frameInterval),
+          paint: index => showFrame(progressFrames[index], index),
+        });
+      } else showFrame(initialFill, 0);
     }
     if (thumb?.asset?.status === 'ready' && thumb.asset.url) {
       thumbImage = createAssetImage(thumb.asset, '滑块球', 'asset-image slider-thumb-image');
@@ -5609,7 +5908,7 @@
         if (!primary) continue;
         const unit = event.deltaMode === 1 ? 16
           : event.deltaMode === 2 ? Number(horizontal ? list.width : list.height) || 1
-          : 1 / Math.max(.1, zoom);
+          : 1 / zoom;
         if (!setListScrollOffset(list, listScrollOffset(list, horizontal) + primary * unit, horizontal)) continue;
         event.preventDefault();
         event.stopPropagation();
@@ -5640,9 +5939,9 @@
       event.preventDefault();
       event.stopPropagation();
       if (element.containerPreview.direction === 'both') {
-        setListScrollOffset(element, touchStart.offsetX + (touchStart.x - touch.clientX) / Math.max(.1, zoom), true);
+        setListScrollOffset(element, touchStart.offsetX + (touchStart.x - touch.clientX) / zoom, true);
       }
-      setListScrollOffset(element, touchStart.offset + delta / Math.max(.1, zoom), horizontal);
+      setListScrollOffset(element, touchStart.offset + delta / zoom, horizontal);
     }, { passive: false });
     wrapper.addEventListener('touchend', () => { touchStart = null; }, { passive: true });
     wrapper.addEventListener('touchcancel', () => { touchStart = null; }, { passive: true });
@@ -5727,19 +6026,62 @@
     }
   }
 
+  function cycleCanvasSelection(event) {
+    if (!event.altKey || event.button !== 0 || isRunMode()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type !== 'click') return;
+    // Chromium applies zoom, list clipping, visibility and paint order before
+    // constructing this stack. Ignore descendants of the same logical layer.
+    const ids = [...new Set(document.elementsFromPoint(event.clientX, event.clientY)
+      .map(node => node.closest('.canvas-element[data-element-id]'))
+      .filter(node => node && elements.dialogCanvas.contains(node))
+      .map(node => node.dataset.elementId))];
+    if (ids.length) selectElement(ids[(ids.indexOf(selectedElementId) + 1) % ids.length]);
+  }
+
+  function syncSelectionOutline() {
+    // A pseudo-element inside a selected container would sit behind its
+    // children. Give only the outline a high z-index, never the hit target.
+    let outline = elements.dialogCanvas.querySelector('.canvas-selection-outline');
+    const node = !isRunMode() && selectedElementId && canvasNode(selectedElementId);
+    if (!node || !node.classList.contains('canvas-element') || node.style.visibility === 'hidden'
+      || node.dataset.listClip === 'outside') {
+      outline?.remove();
+      return;
+    }
+    if (!outline) {
+      outline = document.createElement('div');
+      outline.className = 'canvas-selection-outline';
+      outline.setAttribute('aria-hidden', 'true');
+      elements.dialogCanvas.appendChild(outline);
+    }
+    const box = canvasNodeBox(node);
+    const left = Number(node.dataset.listClipLeft || 0), top = Number(node.dataset.listClipTop || 0);
+    const right = Number(node.dataset.listClipRight || 0), bottom = Number(node.dataset.listClipBottom || 0);
+    outline.style.left = `${box.x + left - 3}px`;
+    outline.style.top = `${box.y + top - 3}px`;
+    outline.style.width = `${box.width - left - right + 6}px`;
+    outline.style.height = `${box.height - top - bottom + 6}px`;
+  }
+
   function selectElement(id, focusCanvas = true) {
+    if (isRunMode()) return;
     const previousId = selectedElementId;
     selectedElementId = id;
     if (previousId && previousId !== id) canvasNode(previousId)?.classList.remove('selected');
     canvasNode(id)?.classList.add('selected');
+    syncSelectionOutline();
+    syncLayerSelection();
+    refreshPlaybackUI();
     renderInspector();
     if (focusCanvas) elements.canvasViewport.focus({ preventScroll: true });
   }
 
   function startDrag(event, element) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || isRunMode()) return;
     selectElement(element.id);
-    if (!element.editable || conflict) return;
+    if (!canEditPosition(element)) return;
     event.preventDefault();
     const before = positionFor(element.id, element);
     const beforeLocal = localPositionFor(element.id, element);
@@ -5766,7 +6108,7 @@
       }
       event.preventDefault();
       const client = listScrollDrag.horizontal ? event.clientX : event.clientY;
-      const delta = (client - listScrollDrag.client) / Math.max(.1, zoom);
+      const delta = (client - listScrollDrag.client) / zoom;
       const offsetDelta = delta * listScrollDrag.scrollRange / listScrollDrag.thumbTravel;
       setListScrollOffset(element, listScrollDrag.offset + offsetDelta, listScrollDrag.horizontal);
       return;
@@ -5814,7 +6156,7 @@
   function onCanvasKeyDown(event) {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
     const element = selectedElement();
-    if (!element?.editable || conflict) return;
+    if (!canEditPosition(element)) return;
     event.preventDefault();
     const before = positionFor(element.id, element);
     const after = { ...before };
@@ -5834,7 +6176,7 @@
 
   function updateFromInspector() {
     const element = selectedElement();
-    if (!element?.editable || conflict) return;
+    if (!canEditPosition(element)) return;
     const x = Number(elements.elementX.value);
     const y = Number(elements.elementY.value);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -5872,8 +6214,11 @@
     elements.elementDescription.textContent = element.description;
     elements.elementX.value = String(position.x);
     elements.elementY.value = String(position.y);
-    elements.elementX.disabled = !element.editable || conflict;
-    elements.elementY.disabled = !element.editable || conflict;
+    const lockedAxis = listArrangementAxis(element);
+    elements.elementX.disabled = !canEditPosition(element) || lockedAxis === 'x';
+    elements.elementY.disabled = !canEditPosition(element) || lockedAxis === 'y';
+    elements.elementX.title = lockedAxis === 'x' ? '横向列表自动排列' : '';
+    elements.elementY.title = lockedAxis === 'y' ? '纵向列表自动排列' : '';
     elements.sourceX.textContent = element.x ? String(sourceCoordinate(element, position.x, 'x')) : '--';
     elements.sourceY.textContent = element.y ? String(sourceCoordinate(element, position.y, 'y')) : '--';
     const modes = { absolute: '绝对坐标，不叠加 M2 修正', relative: `相对坐标，已叠加修正 ${model.offsets.memoX}, ${model.offsets.memoY}`, anchored: '996PC 锚点/百分比静态近似布局', flow: '流式布局，无独立坐标', none: '无坐标' };
@@ -5895,6 +6240,9 @@
       elements.elementLocalPreviewState.textContent = '';
     }
     elements.assetState.textContent = assetDescription(element);
+    const origins = elementOrigins(element);
+    elements.elementOrigin.textContent = origins.join('\n');
+    elements.originField.classList.toggle('hidden', !origins.length);
     renderElementParameters(element);
     elements.elementWarning.textContent = element.warning || '';
     elements.elementWarning.classList.toggle('hidden', !element.warning);
@@ -5928,13 +6276,36 @@
     }
   }
 
-  function elementHasMissingAsset(element) {
-    if (element.asset?.status === 'missing') return true;
-    if ((element.animationFrames || []).some(frame => frame?.status === 'missing')) return true;
-    if ((element.modelPreview?.layers || []).some(layer => layer.asset?.status === 'missing')) {
-      return true;
+  function elementOrigins(element) {
+    const results = new Set();
+    const item = element.itemPreview;
+    const resource = element.assetLayers?.find(layer => layer.role === 'item')?.asset || element.asset;
+    const path = [item?.itemIndex != null ? 'IDX ' + item.itemIndex : item?.itemName,
+      item?.looks != null ? 'Looks ' + item.looks : '', resource?.archiveLabel].filter(Boolean);
+    if (path.length) results.add(path.join(' → '));
+    if (item?.message) results.add(item.message);
+    if (resource?.status === 'missing' && !resource.blank && resource.message) results.add(resource.message);
+    const sources = [...(element.displayValueSources || []), ...(element.textPreview?.fieldSources || [])];
+    const variables = currentScene()?.resolvedVariables || [];
+    for (const field of sources) {
+      if (field.status === 'literal') continue;
+      const origin = {'preview-input': '临时输入', 'resolved-static': '静态值',
+        'runtime-placeholder': '占位', 'invalid-static': '无效参数'}[field.status];
+      for (const name of field.variableNames || []) {
+        const variable = variables.find(value => value.name === name);
+        const line = variable?.sourceLine ? ` · ${variable.sourceLabel || ''} 第 ${variable.sourceLine} 行` : '';
+        results.add(`${name} · ${origin || field.status}${line}`);
+      }
+      if (!field.variableNames?.length && origin) results.add(`${field.expression} · ${origin}`);
     }
-    return (element.assetLayers || []).some(layer => layer.asset?.status === 'missing');
+    return [...results];
+  }
+
+  function elementHasMissingAsset(element) {
+    const missing = asset => asset?.status === 'missing' && !asset.blank;
+    return missing(element.asset) || (element.animationFrames || []).some(missing)
+      || (element.modelPreview?.layers || []).some(layer => missing(layer.asset))
+      || (element.assetLayers || []).some(layer => missing(layer.asset));
   }
 
   function renderDiagnostics(scene) {
@@ -5999,8 +6370,11 @@
       const element = draftElementFor(key);
       if (!element?.editable || !element.x || !element.y) continue;
       const elementId = element.id;
+      // A child dragged back to its old screen position after a parent move
+      // still has a different local position and must be committed with it.
+      const local = localPositionFor(elementId, element);
+      if (local.x === element.localLayoutX && local.y === element.localLayoutY) continue;
       const position = positionFor(elementId, element);
-      if (position.x === element.layoutX && position.y === element.layoutY) continue;
       result.push({ elementId, x: Math.round(position.x), y: Math.round(position.y) });
     }
     return result;
@@ -6050,21 +6424,33 @@
     const changeCount = collectChanges().length;
     elements.undoButton.disabled = conflict || historyIndex <= 0;
     elements.redoButton.disabled = conflict || historyIndex >= history.length;
-    elements.applyButton.disabled = conflict || !model;
+    elements.applyButton.disabled = conflict || !model || isRunMode();
     elements.saveButton.disabled = conflict || !model;
     elements.applyButton.textContent = changeCount ? `应用 (${changeCount})` : '应用';
     elements.saveButton.textContent = changeCount ? `保存 (${changeCount})` : '保存';
   }
 
   function setZoom(value) {
-    zoom = Math.min(2, Math.max(.25, Math.round(value * 10) / 10));
-    renderScene();
+    zoom = Math.min(2, Math.max(.01, Math.round(value * 100) / 100));
+    const { width, height } = canvasNodeBox(elements.dialogCanvas);
+    applyCanvasZoom(width, height);
+  }
+
+  function fitCanvas() {
+    const viewport = elements.canvasViewport;
+    const { width, height } = canvasNodeBox(elements.dialogCanvas);
+    if (!width || !height) return;
+    const css = getComputedStyle(viewport);
+    const availableWidth = viewport.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    const availableHeight = viewport.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
+    setZoom(Math.floor(100 * Math.min(availableWidth / width, availableHeight / height)) / 100);
+    viewport.scrollLeft = viewport.scrollTop = 0;
   }
 
   function updateCoordinateReadout(event) {
     const rect = elements.dialogCanvas.getBoundingClientRect();
-    const canvasX = (event.clientX - rect.left) / zoom - elements.dialogCanvas.clientLeft;
-    const canvasY = (event.clientY - rect.top) / zoom - elements.dialogCanvas.clientTop;
+    const canvasX = (event.clientX - rect.left) / zoom - elements.dialogCanvas.clientLeft - canvasInsetX;
+    const canvasY = (event.clientY - rect.top) / zoom - elements.dialogCanvas.clientTop - canvasInsetY;
     const origin = mainDialogContentOrigin(currentScene());
     // Odd-sized centered dialogs have a half-pixel logical origin (for
     // example 579px in an 800px canvas => 110.5). Pointer coordinates are
@@ -6111,7 +6497,15 @@
   }
 
   function preferredPage() {
-    return model?.pages?.[0] || null;
+    const pages = visiblePages();
+    const label = model?.previewNavigation?.activeLabel;
+    const byLabel = label && pages.find(page => page.sourceLabel.toUpperCase() === label.toUpperCase());
+    if (byLabel || !isRunMode()) return byLabel || pages[0] || null;
+    const ordinary = pages.filter(page => !page.executionPreview);
+    // A combined comparison is read-only. Open the actionable page first.
+    return ordinary.find(page => page.elements.some(element => element.localParameterTarget || element.localPopupInput
+      || element.localDoubleClickTarget || element.localControlTarget || element.localCompletionTarget))
+      || (ordinary.length > 1 && pages.find(page => page.executionPreview)) || ordinary[0] || pages[0] || null;
   }
 
   function formatPageConditions(page) {
@@ -6323,12 +6717,23 @@
     return templateDraftOwners.get(key) || findElement(key);
   }
 
+  function canEditPosition(element) {
+    return Boolean(element?.editable && !conflict && !isRunMode() && !isLayerLocked(element.id));
+  }
+
+  function listArrangementAxis(element) {
+    const list = element.parentElementId ? findElement(element.parentElementId)?.containerPreview : null;
+    if (list?.variant !== 'list' || list.direction === 'both') return null;
+    return list.direction === 'horizontal' ? 'x' : 'y';
+  }
+
   function localPositionFromGlobal(element, x, y) {
     const parent = element.parentElementId ? findElement(element.parentElementId) : null;
     const parentPosition = parent ? positionFor(parent.id, parent) : null;
+    const lockedAxis = listArrangementAxis(element);
     return {
-      x: Math.round(x - (parentPosition?.x || 0)),
-      y: Math.round(y - (parentPosition?.y || 0)),
+      x: lockedAxis === 'x' ? element.localLayoutX : Math.round(x - (parentPosition?.x || 0)),
+      y: lockedAxis === 'y' ? element.localLayoutY : Math.round(y - (parentPosition?.y || 0)),
     };
   }
 
@@ -6338,7 +6743,7 @@
       const coordinate = axis === 'x' ? element.x : element.y;
       return coordinate ? coordinate.sourceValue : '--';
     }
-    if (element.coordinateMode === 'anchored') {
+    if (element.coordinateMode === 'anchored' || listArrangementAxis(element) === axis) {
       const coordinate = axis === 'x' ? element.x : element.y;
       return coordinate ? coordinate.sourceValue : '--';
     }
@@ -6395,9 +6800,10 @@
       const animation = element.animationPreview;
       const slots = element.animationFrames || [];
       const ready = slots.filter(frame => frame?.status === 'ready').length;
-      const missing = Math.max(0, slots.length - ready);
+      const blank = slots.filter(frame => frame?.blank).length;
+      const missing = Math.max(0, slots.length - ready - blank);
       const details = [
-        `动画: ${ready}/${animation.frameCount} 帧${missing ? `（缺 ${missing}，保留时间槽）` : ''}`,
+        `动画: ${ready}/${animation.frameCount} 帧${blank ? ' · 透明 ' + blank : ''}${missing ? `（缺 ${missing}，保留时间槽）` : ''}`,
         animation.intervalMs === animation.previewIntervalMs
           ? `${animation.intervalMs}ms`
           : `源码 ${animation.intervalMs}ms / 预览 ${animation.previewIntervalMs}ms`,
@@ -6415,9 +6821,15 @@
       descriptions.push(details.join(' · '));
     }
     if (element.progressPreview?.frameCount) {
-      const ready = (element.animationFrames || []).filter(frame => frame.status === 'ready').length;
+      const slots = element.animationFrames || [];
+      const ready = slots.filter(frame => frame?.status === 'ready').length;
+      const blank = slots.filter(frame => frame?.blank).length;
+      const missing = Math.max(0, slots.length - ready - blank);
       descriptions.push(
-        `进度动画: ${ready}/${element.progressPreview.frameCount} 帧 · 间隔参数 ${element.progressPreview.frameInterval ?? '?'}`
+        `进度动画: ${ready}/${element.progressPreview.frameCount} 帧`
+        + (blank ? ` · 透明 ${blank}` : '')
+        + (missing ? `（缺 ${missing}，保留时间槽）` : '')
+        + ` · 间隔参数 ${element.progressPreview.frameInterval ?? '?'}`
       );
     }
     if (element.itemPreview?.message) descriptions.push(element.itemPreview.message);
@@ -6516,9 +6928,10 @@
     const node = canvasNode(element.id);
     if (!node) return;
     const position = sceneElementVisualPosition(element, scene);
-    const box = elementCanvasBox(element, position);
+    const box = elementCanvasBox(componentWithImages(element), position);
     node.style.left = `${box.x}px`;
     node.style.top = `${box.y}px`;
+    if (element.parentElementId) applyListViewportClip(element, node, canvasNodeBox(node), scene);
   }
 
   function moveElementTree(rootId) {
@@ -6526,6 +6939,7 @@
     const target = findElement(rootId);
     if (target?.coordinateBinding) {
       syncCoordinateBindingGeometry(scene);
+      resizeCanvasToContents();
       return;
     }
     const roots = new Set([rootId, ...(scene?.elements || [])
@@ -6534,6 +6948,7 @@
       if (!roots.has(element.id) && !isDescendantOf(element, roots)) continue;
       moveCanvasNode(element, scene);
     }
+    resizeCanvasToContents();
   }
 
   function isDescendantOf(element, ancestorIds) {

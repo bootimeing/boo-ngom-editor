@@ -67,6 +67,8 @@ export interface DialogAssetReference {
 }
 
 export interface DialogAssetPreview {
+  /** Confirmed empty archive slot. Animation tracks retain its duration. */
+  blank?: boolean;
   status: 'ready' | 'missing' | 'dynamic' | 'unsupported';
   url?: string;
   archiveLabel?: string;
@@ -115,6 +117,8 @@ export interface DialogAssetStateDiagnostic {
 }
 
 export interface DialogElementParameter {
+  /** Extra positional prefix shown in the inspector but not part of this control's schema. */
+  optionalContainerPrefix?: true;
   index?: number;
   key?: string;
   name: string;
@@ -1317,6 +1321,7 @@ export interface DialogAddDlgWindow {
 }
 
 export interface DialogScene {
+  inactiveInRun?: boolean;
   executionPreview?: boolean;
   id: string;
   title: string;
@@ -1413,6 +1418,9 @@ export interface DialogActUiPreview {
 }
 
 export interface NpcDialogDocumentModel {
+  previewMode?: 'run' | 'layout';
+  hasRandomSamples?: boolean;
+  previewSample?: number;
   previewNavigation?: { calls: import('./variable-resolver').DialogPreviewCall[]; activeLabel: string };
   previewInputs?: import('./preview-inputs').DialogPreviewInput[];
   uri: string;

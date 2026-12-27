@@ -7,7 +7,7 @@ import { EngineId } from '../types';
  * Indexes are zero based, and never include ordinary input operands.
  */
 const commonOutputs: Readonly<Record<string, readonly number[]>> = {
-  MOVR: [0], SETSTRINGBLANK: [0],
+  MOVR: [0], SETSTRINGBLANK: [0], TEXTLENGTH: [1],
   READCONFIGFILEITEM: [3], GETDBITEMFIELDVALUE: [2],
   GETDBMONSTERFIELDVALUE: [2], GETBINDMONEY: [1], GETRANDOMLINETEXT: [1],
   GETSTRINGPOSEX: [2, 3], CHECKITEMADDVALUE: [4],
@@ -16,6 +16,9 @@ const commonOutputs: Readonly<Record<string, readonly number[]>> = {
 
 const engineOutputs: Readonly<Record<EngineId, Readonly<Record<string, readonly number[]>>>> = {
   GOM: {
+    GETITEMSNUMBER: [1], GETITEMCOUNT: [2], GETMAPMONCOUNT: [2], GETSTATEVALUE: [1],
+    GETSKILLKEY: [1], GETSTONECOUNT: [1], CALCUMOD: [2, 3], GETRANDOMTEXTS: [2, 3],
+    JSONGETNODEVALUE: [2], JSONGETNODEARRLEN: [2],
     GETDBIDXITEMFIELDVALUE: [2], GETITEMFIELDVALUE: [2], GETEQUIPSTAT: [3], GETUPGRADECOUNT: [1],
     GETCUSTOMITEMVALUE: [2, 3, 4, 5, 6], GETMONAFFIXINFO: [1], GETMONAFFIX: [2], QUERYMAPTARGETS: [9],
     CHECKTIMEINTERVAL: [4], CHECKTIME: [4], GETDATETIME: [1], SORTSTRING: [2], TAKESELECTEDBAGITEMS: [0],
@@ -26,6 +29,7 @@ const engineOutputs: Readonly<Record<EngineId, Readonly<Record<string, readonly 
     CHECKUSERDATE: [3, 4], FINDMONPOINT: [2, 3, 4], GETGUILDMEMBERCOUNT: [1], GETSHOPITEMCOUNT: [1, 3],
   },
   GEE: {
+    TEXTLENGTHW: [1],
     CSVGETCELLTEXT: [3], CSVGETCELLINFO: [1, 2], CSVFINDTEXTROW: [5], CALCPERCENT: [2],
     CACHEGETSTRINGPOSEX: [2, 3], CHECKUSERDATE: [3, 4], FINDMONPOINT: [2, 3], GETGUILDMEMBERCOUNT: [1],
   },
@@ -50,8 +54,9 @@ const engineOutputs: Readonly<Record<EngineId, Readonly<Record<string, readonly 
  *   new-features: GetItemNameByMakeIndex; commands-check: CheckCacheGetStringPosEx.
  * The remaining entries preserve the previously audited preview output contract.
  */
-export function runtimePreviewOutputIndexes(command: string, engine: EngineId): readonly number[] | undefined {
+export function runtimePreviewOutputIndexes(command: string, engine: EngineId, parts: readonly string[] = []): readonly number[] | undefined {
   const name = command.toUpperCase();
+  if (engine === 'GOM' && name === 'MOVRONLY') return parts.slice(3).map((_, index) => index + 3);
   return engineOutputs[engine][name] || commonOutputs[name];
 }
 

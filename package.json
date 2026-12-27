@@ -2,7 +2,7 @@
   "name": "boo-ngom-editor",
   "displayName": "BOO UI编辑器",
   "description": "面向传奇类游戏 GM 的 VS Code 开发工具，提供脚本智能提示、UI 可视化编辑、PAK/JPK 读取、数据库与地图查看及 M2 重载。",
-  "version": "4.5.5",
+  "version": "4.5.6",
   "publisher": "boo1213",
   "author": "boo1213",
   "license": "MIT",
@@ -36,6 +36,7 @@
     "onView:boo.dbView",
     "onView:boo.mapPreviewView",
     "onView:boo.toolsView",
+    "onView:boo.varView",
     "onCustomEditor:boo.tableEditor",
     "onCustomEditor:boo.xlsEditor",
     "onCommand:boo.syncToOtherZones",
@@ -45,6 +46,8 @@
     "onCommand:boo.auditServerReferences",
     "onCommand:boo.showAnisSymbols",
     "onCommand:boo.showOfficialSkillAssets",
+    "onCommand:boo.refreshVariables",
+    "onCommand:boo.rebuildVariables",
     "onCommand:boo.resourceEditor.open"
   ],
   "main": "./out/extension.js",
@@ -372,6 +375,10 @@
         "title": "BOO: 选中文字添加 fcolor=250"
       },
       {
+        "command": "boo.wrapPipeColor250",
+        "title": "BOO: 选中文字添加 |250:0:1"
+      },
+      {
         "command": "boo.retriggerPathComplete",
         "title": "BOO: 路径补全展开"
       },
@@ -391,6 +398,10 @@
         "command": "boo.refreshVariables",
         "title": "刷新变量列表",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "boo.rebuildVariables",
+        "title": "强制重建变量列表"
       },
       {
         "command": "boo.openColorSettings",
@@ -434,6 +445,11 @@
       {
         "command": "boo.wrapFColor250",
         "key": "ctrl+e",
+        "when": "editorTextFocus && editorHasSelection && !editorReadonly && editorLangId == gomscript"
+      },
+      {
+        "command": "boo.wrapPipeColor250",
+        "key": "ctrl+r",
         "when": "editorTextFocus && editorHasSelection && !editorReadonly && editorLangId == gomscript"
       },
       {
@@ -581,6 +597,11 @@
           "command": "boo.refreshVariables",
           "when": "view == boo.varView",
           "group": "navigation"
+        },
+        {
+          "command": "boo.rebuildVariables",
+          "when": "view == boo.varView",
+          "group": "1_rebuild"
         }
       ],
       "commandPalette": [

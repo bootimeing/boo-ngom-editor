@@ -92,13 +92,25 @@ function sameSnapshot(left: PathSnapshot, right: PathSnapshot): boolean {
       && sameIdentity(entry.stat, right.entries[index].stat));
 }
 
-function matchesSource(source: PreviewScriptSource, candidate: string): boolean {
-  if (typeof source.filePath === 'string' && path.isAbsolute(source.filePath)
-    && pathKey(source.filePath) === pathKey(candidate)) return true;
+function sourcePaths(source: PreviewScriptSource): Set<string> {
+  const paths = new Set<string>();
+  if (typeof source.filePath === 'string' && path.isAbsolute(source.filePath)) paths.add(pathKey(source.filePath));
   try {
     const uri = new URL(source.uri);
-    return uri.protocol === 'file:' && pathKey(fileURLToPath(uri)) === pathKey(candidate);
-  } catch { return false; }
+    if (uri.protocol === 'file:') paths.add(pathKey(fileURLToPath(uri)));
+  } catch { /* Invalid URI with a matching filePath must still fail validation. */ }
+  return paths;
+}
+
+/** Per synchronous pass. Index both identities so a disagreement still fails closed. */
+export function indexPreviewScriptSources(sources: readonly PreviewScriptSource[]) {
+  const index = new Map<string, PreviewScriptSource[]>();
+  for (const source of sources) for (const key of sourcePaths(source)) {
+    const group = index.get(key);
+    if (group) group.push(source);
+    else index.set(key, [source]);
+  }
+  return (filePath: string) => index.get(pathKey(filePath)) || [];
 }
 
 function validSourceIdentity(source: PreviewScriptSource, candidate: string): boolean {
@@ -122,7 +134,7 @@ function validSourceIdentity(source: PreviewScriptSource, candidate: string): bo
 export function resolvePreviewScriptSource(
   workspaceRoot: string,
   rawPath: string,
-  openSources: readonly PreviewScriptSource[] = [],
+  openSources: readonly PreviewScriptSource[] | ReturnType<typeof indexPreviewScriptSources> = [],
   purpose: PreviewScriptSourcePurpose = 'questdiary-txt',
 ): PreviewScriptSourceResolution {
   let candidateFilePaths: string[] = [];
@@ -142,8 +154,9 @@ export function resolvePreviewScriptSource(
   if (path.basename(root).toLowerCase() === 'envir') envirRoots.push(root);
   candidateFilePaths = [...new Set(envirRoots.map(envir => path.join(envir, directory, ...parts)))];
   try {
+    const documentsFor = typeof openSources === 'function' ? openSources : indexPreviewScriptSources(openSources);
     const candidates = candidateFilePaths.map(filePath => ({ filePath, snapshot: inspectPath(root, filePath),
-      opened: openSources.filter(source => matchesSource(source, filePath)) }));
+      opened: documentsFor(filePath) }));
     const stableCandidates = () => candidates.every(candidate =>
       sameSnapshot(candidate.snapshot, inspectPath(root, candidate.filePath)));
     for (const candidate of candidates) {

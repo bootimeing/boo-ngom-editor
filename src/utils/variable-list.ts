@@ -1,9 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { dependencyStamp, VariableDependencies, variableFileStamp, variableListPathKey } from './variable-data';
+import { VariableAnalysisThread } from './variable-analysis-thread';
 import { ScriptTextSpan } from './command-arguments';
 import { isOffsetInTextRanges } from './map-code-context';
 import {
-  analyzeNestedVariables, isNestedVariableBaseOffset, NestedVariableAnalysisOptions,
+  analyzeNestedVariables, isNestedVariableBaseOffset, isOmittedVariableTarget, isStaticPersonalFlagReference,
+  NestedVariableAnalysis, NestedVariableAnalysisOptions,
   NestedVariableResolutionStatus, normalizeNestedVariableReference, normalizePersonalFlagReference,
 } from './nested-variable-analysis';
 import { isScriptCommentLine, scriptCodeBeforeComment } from './script-labels';
@@ -14,15 +17,12 @@ import { EngineId } from '../types';
 import type { LanguageIndex } from './command-index';
 import { collectPersonalTimers, PersonalTimerFile, PersonalTimerServer, scanPersonalTimerFile, walkTimerDefinitions } from './personal-timers';
 
+export { variableListPathKey } from './variable-data';
+
 const SCRIPT_DIRS = ['MapQuest_Def', 'Market_Def', 'QuestDiary', 'Robot_def', 'Npc_Def'];
 const CONFIG_FILES = ['MapQuest.txt', 'MapEvent.txt', 'MapInfo.txt', 'GroupItemList.txt'];
 const ENVIR_INPUTS = [...SCRIPT_DIRS, ...CONFIG_FILES];
 const SCRIPT_DIR_KEYS = new Set(SCRIPT_DIRS.map(dir => dir.toLowerCase()));
-export const variableListPathKey = (file: string): string => {
-  const resolved = path.resolve(file);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-};
-
 export function isVariableListFile(file: string): boolean { return /\.(txt|ini)$/i.test(file); }
 
 function inside(file: string, root: string): boolean {
@@ -133,6 +133,12 @@ export interface VariableListOptions {
   nestedOptions?: (file: string) => NestedVariableAnalysisOptions;
   systemField?: (upperName: string, subscript?: string) => boolean;
   standaloneScripts?: boolean;
+  /** Only filter output names. The solver still reads all intermediate values. */
+  omitNamedTargets?: boolean;
+  /** Saved sidebar only. Custom resolvers and restricted scans stay in their own context. */
+  background?: boolean;
+  log?: (message: string) => void;
+  mapInfoPath?: (file: string) => string | undefined;
   mapRanges?: (text: string, file: string) => readonly ScriptTextSpan[];
 }
 
@@ -154,7 +160,19 @@ export function isCatalogSystemField(index: LanguageIndex, upperName: string, su
   });
 }
 export interface FileVariable { name: string; type: string; line: number; source?: VariableReferenceSource }
-interface CachedFile { stamp: string; text?: string; variables: FileVariable[]; external: boolean; candidates: CandidateUsage; timers?: PersonalTimerFile }
+interface FileAnalysis {
+  variables: FileVariable[];
+  external: boolean;
+  candidates: CandidateUsage;
+  dependencies?: VariableDependencies;
+}
+interface CachedFile extends FileAnalysis {
+  stamp: string;
+  text?: string;
+  mapStamp?: string;
+  mapFile?: string;
+  timers?: PersonalTimerFile;
+}
 
 /** Counts source references, not executions. One possible slot receives one count per source expression. */
 export function recordVariableListUsage<T extends VariableListSourceCounts & { count: number; files: Set<string> }>(
@@ -179,7 +197,7 @@ export function variableListSourceSummary(info: VariableListSourceCounts): strin
 }
 
 /** Recognize only fields that the engine consumes as references in these tables. */
-function analyzeVariableConfig(text: string, filename: string, engine: EngineId): Pick<CachedFile, 'variables' | 'external' | 'candidates'> {
+function analyzeVariableConfig(text: string, filename: string, engine: EngineId, omitNamedTargets?: boolean): FileAnalysis {
   const variables: FileVariable[] = [];
   const candidates = createCandidateUsage(engine);
   const result = { variables, candidates, external: false };
@@ -188,6 +206,7 @@ function analyzeVariableConfig(text: string, filename: string, engine: EngineId)
   for (const row of text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)) {
     const content = row[0].replace(/[\r\n]+$/, '').replace(/(?:^|\s)(?:;|\/\/).*$/, '');
     const add = (name: string, column: number, token: string, type: string) => {
+      if (omitNamedTargets && isOmittedVariableTarget(name)) return;
       const start = row.index! + column;
       variables.push({ name, line, type, source: { kind: 'direct', expression: token, start, end: start + token.length } });
     };
@@ -227,15 +246,12 @@ function analyzeVariableConfig(text: string, filename: string, engine: EngineId)
   return result;
 }
 
-export function analyzeVariableListFile(text: string, file: string, options: VariableListOptions): Pick<CachedFile, 'variables' | 'external' | 'candidates'> {
-  const variables: FileVariable[] = [];
-  let external = false;
-  const nestedOptions = options.nestedOptions?.(file) || {};
-  const engine = options.engine?.() || 'GOM';
-  const filename = path.basename(file).toLowerCase();
-  if (path.basename(path.dirname(file)).toLowerCase() === 'envir' && CONFIG_FILES.some(f => f.toLowerCase() === filename)) {
-    return analyzeVariableConfig(text, filename, engine);
-  }
+function isVariableConfig(file: string): boolean {
+  return path.basename(path.dirname(file)).toLowerCase() === 'envir' &&
+    CONFIG_FILES.some(f => f.toLowerCase() === path.basename(file).toLowerCase());
+}
+
+function variableScriptText(text: string, file: string): string {
   if (/\.ini$/i.test(file) && !/^\s*(?:\[@|#(?:IF|SAY|ACT)\b)/im.test(text) && /^\s*(?:\[[^@\]\r\n]+\]|[^\s;#=[\]]+\s*=)/m.test(text)) {
     // INI values can contain script templates. Preserve explicit reads and mask data with spaces to retain offsets.
     text = text.replace(/[^\r\n]+/g, row => {
@@ -249,16 +265,34 @@ export function analyzeVariableListFile(text: string, file: string, options: Var
       return masked + ' '.repeat(row.length - last);
     });
   }
+  return text;
+}
+
+export function analyzeVariableListFile(text: string, file: string, options: VariableListOptions): FileAnalysis {
+  const engine = options.engine?.() || 'GOM';
+  if (isVariableConfig(file)) return analyzeVariableConfig(text, path.basename(file).toLowerCase(), engine, options.omitNamedTargets);
+  text = variableScriptText(text, file);
+  let external = false;
+  const nestedOptions = options.nestedOptions?.(file) || {};
   const flagRange = personalFlagRangeForEngine(engine);
   const nested = analyzeNestedVariables(text, {
     ...nestedOptions,
+    omitNamedTargets: options.omitNamedTargets,
     engine,
     personalFlagRange: flagRange,
     resolveConfigValues: request => { external = true; return nestedOptions.resolveConfigValues?.(request); },
     resolveTableData: request => { external = true; return nestedOptions.resolveTableData?.(request); },
     resolveListData: request => { external = true; return nestedOptions.resolveListData?.(request); },
   });
+  return collectVariableReferences(text, file, options, engine, nested, external);
+}
+
+function collectVariableReferences(text: string, file: string, options: VariableListOptions, engine: EngineId,
+  nested: NestedVariableAnalysis, external: boolean): FileAnalysis {
+  const flagRange = personalFlagRangeForEngine(engine);
+  const variables: FileVariable[] = [];
   const add = (name: string, line: number, type = compactVariableTypeLabel(name), source?: VariableReferenceSource) => {
+    if (options.omitNamedTargets && isOmittedVariableTarget(name)) return;
     variables.push({ name: normalizeScriptVariableName(name), type, line, source });
   };
   for (const reference of nested.references) {
@@ -274,7 +308,7 @@ export function analyzeVariableListFile(text: string, file: string, options: Var
       { ...source, kind: 'unknown', reasons: reasons.length ? reasons : ['无法静态确定动态编号'] });
   }
   for (const reference of nested.personalFlags) {
-    const staticReference = /^[\d,\-\s]+$/.test(reference.content) && /^\d+$/.test(reference.countExpression || '1');
+    const staticReference = isStaticPersonalFlagReference(reference);
     const kind: VariableReferenceKind = staticReference && reference.status === 'resolved' ? 'direct'
       : reference.status === 'resolved' && reference.flags.length === 1 ? 'inferred' : 'possible';
     const reasons = [...(reference.reasons || [])];
@@ -336,13 +370,48 @@ export function analyzeVariableListFile(text: string, file: string, options: Var
 /** Async disk IO + per-file analysis reuse; a cancelled scan never publishes a partial list. */
 export class VariableListScanner {
   private readonly cache = new Map<string, CachedFile>();
+  private thread?: VariableAnalysisThread;
+  private generation = 0;
   constructor(private readonly options: VariableListOptions = {}) {}
-  invalidate(file?: string): void {
-    if (file) this.cache.delete(variableListPathKey(file));
-    else this.cache.clear();
+  dependsOn(file: string): boolean {
+    const key = variableListPathKey(file);
+    const matches = (name: string) => name === key || name.startsWith(key + path.sep);
+    for (const [name, cached] of this.cache) {
+      if (matches(name) || (cached.mapFile && matches(cached.mapFile))) return true;
+      if (cached.dependencies) for (const dep of cached.dependencies.keys()) if (matches(dep)) return true;
+    }
+    return false;
+  }
+  invalidate(file?: string | readonly string[]): void {
+    if (!file) return this.cache.clear();
+    // A save notification is stronger than timestamps on filesystems with coarse precision.
+    const changed = new Set((typeof file === 'string' ? [file] : file).map(variableListPathKey));
+    for (const key of changed) this.cache.delete(key);
+    for (const [key, cached] of this.cache) {
+      if ((cached.mapFile && changed.has(cached.mapFile)) ||
+          (cached.dependencies && [...cached.dependencies.keys()].some(dep => changed.has(dep)))) this.cache.delete(key);
+    }
+  }
+  cancel(): void {
+    this.generation++;
+    this.thread?.stop();
   }
   async scan(workspaceRoots: readonly string[], documents: readonly VariableListDocument[] = [],
     cancelled: () => boolean = () => false): Promise<VariableListSnapshot | undefined> {
+    const generation = this.generation;
+    const thread = this.options.background && !this.options.nestedOptions && !this.options.allowFile
+      ? new VariableAnalysisThread(this.options.log) : undefined;
+    this.thread = thread;
+    try {
+      return await this.scanFiles(workspaceRoots, documents, () => generation !== this.generation || cancelled(), thread);
+    } finally {
+      thread?.stop();
+      if (this.thread === thread) this.thread = undefined;
+    }
+  }
+
+  private async scanFiles(workspaceRoots: readonly string[], documents: readonly VariableListDocument[],
+    cancelled: () => boolean, thread?: VariableAnalysisThread): Promise<VariableListSnapshot | undefined> {
     const roots = variableListScanRoots(workspaceRoots);
     const files = new Map<string, string>();
     const errors: string[] = [];
@@ -396,6 +465,23 @@ export class VariableListScanner {
     const timerFiles: PersonalTimerFile[] = [];
     const engine = this.options.engine?.() || 'GOM';
     const candidates = createCandidateUsage(engine);
+    // Compare the current map source per directory, even when MapInfo is outside the selected subtree.
+    const maps = new Map<string, { mapFile?: string; mapStamp?: string }>();
+    const stamps = new Map<string, string>();
+    const stampOf = (file: string) => {
+      let stamp = stamps.get(file);
+      if (!stamp) stamps.set(file, stamp = dependencyStamp(file));
+      return stamp;
+    };
+    const canReuse = (cached: CachedFile) => {
+      if (cached.mapStamp === 'retry') return false;
+      // A custom resolver can depend on drafts or arbitrary state without any filesystem stamp.
+      if (!cached.dependencies) return !cached.external;
+      for (const [file, stamp] of cached.dependencies) {
+        if (stamp === 'retry' || stampOf(file) !== stamp) return false;
+      }
+      return true;
+    };
     let scannedFiles = 0;
     let processed = 0;
     for (const [key, file] of files) {
@@ -403,13 +489,35 @@ export class VariableListScanner {
       try {
         const document = open.get(key);
         const stat = document ? undefined : await fs.promises.stat(file);
-        const stamp = stat ? `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` : 'document';
+        const stamp = stat ? variableFileStamp(stat) : 'document';
+        const directory = path.dirname(file);
+        let map = maps.get(directory);
+        if (!map) {
+          const source = this.options.mapInfoPath?.(file);
+          const mapFile = source && variableListPathKey(source);
+          map = mapFile ? { mapFile, mapStamp: stampOf(mapFile) } : {};
+          maps.set(directory, map);
+        }
         let cached = this.cache.get(key);
-        if (!cached || cached.stamp !== stamp || cached.text !== document?.text || cached.external || cached.candidates.engine !== engine) {
+        if (!cached || cached.stamp !== stamp || cached.text !== document?.text || cached.candidates.engine !== engine ||
+            cached.mapFile !== map.mapFile || cached.mapStamp !== map.mapStamp || !canReuse(cached)) {
           const text = document?.text ?? decodeTextFile(await fs.promises.readFile(file)).text;
+          if (cancelled()) return undefined;
           if ([...standalone].some(root => inside(file, root)) && !/^\s*(?:\[@|#(?:ACT|IF|SAY)\b|(?:MOV|INC|DEC|SET|CHECK)\s+)/im.test(text)) continue;
-          cached = { stamp, text: document?.text, timers: scanPersonalTimerFile(file, text, engine),
-            ...analyzeVariableListFile(text, file, this.options) };
+          let analysis: FileAnalysis;
+          // Cover every dynamic base (including nested UTAG), flag read, and CHECK/SET/RESET form.
+          if (thread && !isVariableConfig(file) && /<\$(?:STR|FLAG)\s*\(|(?:CHECK|SET|RESET)[ \t]*\[/i.test(text)) {
+            const script = variableScriptText(text, file);
+            const result = await thread.analyze({ file, text: script, engine, omitNamedTargets: this.options.omitNamedTargets });
+            if (!result || cancelled()) return undefined;
+            for (const warning of result.warnings) this.options.log?.(warning);
+            const { nested, dependencies } = result;
+            analysis = collectVariableReferences(script, file, this.options, engine, nested, dependencies.size > 0);
+            if (dependencies.size) analysis.dependencies = dependencies;
+          } else {
+            analysis = analyzeVariableListFile(text, file, this.options);
+          }
+          cached = { stamp, text: document?.text, ...map, timers: scanPersonalTimerFile(file, text, engine), ...analysis };
           if (cancelled()) return undefined;
           this.cache.set(key, cached);
         }

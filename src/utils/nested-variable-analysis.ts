@@ -98,6 +98,8 @@ export interface NestedDatabaseFieldResult {
 
 export interface NestedVariableAnalysisOptions {
   engine?: EngineId;
+  /** Variable list only. Keep named values as inputs to other dynamic slots and flags. */
+  omitNamedTargets?: boolean;
   /** Statistics/candidates use the active engine's flag bounds; legacy callers retain 1..1024. */
   personalFlagRange?: { min: number; max: number };
   /** Ctrl+F12 local initial values; never writes back to server persistence. */
@@ -395,6 +397,14 @@ export function normalizePersonalFlagReference(reference: PersonalFlagReference)
     : base;
 }
 
+export function isOmittedVariableTarget(name: string): boolean {
+  return /^(?:GL|[NSD])\$/i.test(name);
+}
+
+export function isStaticPersonalFlagReference(reference: PersonalFlagReference): boolean {
+  return /^[\d,\-\s]+$/.test(reference.content) && /^\d+$/.test(reference.countExpression || '1');
+}
+
 export function analyzeNestedVariables(
   text: string,
   options: NestedVariableAnalysisOptions = {},
@@ -407,25 +417,35 @@ export function analyzeNestedVariables(
     return { references: [], personalFlags: [], inferredValues: new Map() };
   }
 
-  const labelsByLine = collectLabelsByLine(activeText);
-  const requiresDataFlow = references.length > 0 || personalFlagReferences.some(reference =>
-    /<\$/i.test(reference.content) || isVariableName(reference.content) ||
-    /<\$/i.test(reference.countExpression || '') ||
-    isVariableName(reference.countExpression || ''),
-  );
+  // Filter only the requested outputs. Mixed scripts still need every reference in the solver.
+  const targets = options.omitNamedTargets
+    ? references.filter(reference => !isOmittedVariableTarget(reference.base))
+    : references;
+  const requiresDataFlow = targets.length > 0 || (references.length > 0
+    ? !personalFlagReferences.every(isStaticPersonalFlagReference)
+    : personalFlagReferences.some(reference =>
+      /<\$/i.test(reference.content) || isVariableName(reference.content) ||
+      /<\$/i.test(reference.countExpression || '') ||
+      isVariableName(reference.countExpression || ''),
+    ));
   if (!requiresDataFlow) {
     return {
       references: [],
-      personalFlags: personalFlagReferences.map(reference => resolveStaticPersonalFlagReference(reference, flagRange)),
+      personalFlags: personalFlagReferences.map(reference => {
+        const flag = resolveStaticPersonalFlagReference(reference, flagRange);
+        // Literal flags in scripts with dynamic references normally receive empty flow evidence.
+        return references.length ? { ...flag, reasons: [], trace: [] } : flag;
+      }),
       inferredValues: new Map(),
     };
   }
+  const labelsByLine = collectLabelsByLine(activeText);
   const parsed = parseScript(activeText, options, labelsByLine, references);
   const inferredValues = solveValues(parsed);
   solveCompleteness(parsed, inferredValues);
-  const explicitVariables = collectConcreteVariables(activeText, references, options.engine);
+  const explicitVariables = parsed.explicitVariables;
   const flow = solveSourceFlow(activeText, parsed, inferredValues, references, personalFlagReferences);
-  const resolved = references.map(reference => {
+  const resolved = targets.map(reference => {
     const state = flow.get(reference.line) || emptyFlowState();
     return { ...resolveReference(reference, state.values, state.complete, parsed,
       explicitVariables, labelsByLine[reference.line] || ''), ...flowEvidence(reference.expression, state) };

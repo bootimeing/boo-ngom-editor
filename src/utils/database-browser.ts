@@ -20,6 +20,8 @@ export interface DatabaseTableInfo {
   columnLabels: Record<string, string>;
   columnDescriptions: Record<string, string>;
   editable: boolean;
+  idxColumn?: string;
+  rowIdAlias?: string;
   readonlyColumns?: string[];
   editReason?: string;
   schemaEditable: boolean;
@@ -80,7 +82,7 @@ export interface DatabaseRowUpdate {
   values: Record<string, unknown>;
 }
 
-export type DatabaseMutationOperation = 'create' | 'update' | 'delete' | 'schema';
+export type DatabaseMutationOperation = 'create' | 'insert' | 'renumber' | 'update' | 'delete' | 'schema';
 
 export interface DatabaseMutationResult {
   operation: DatabaseMutationOperation;
@@ -88,6 +90,8 @@ export interface DatabaseMutationResult {
   rowCount: number;
   backupPath: string;
   rowId?: number;
+  rowIndex?: number;
+  unchanged?: boolean;
 }
 
 export interface DatabaseUndoResult {
@@ -167,7 +171,7 @@ export class DatabaseRequestCancelledError extends Error {
 export class DatabaseBrowserSession {
   private catalog: DatabaseCatalog | undefined;
   private readonly sources = new Map<string, TableSource>();
-  private activeSqlite: { filePath: string; database: SqlDatabase } | undefined;
+  private activeSqlite: { filePath: string; database: SqlDatabase; sha256: string } | undefined;
   private readonly accessSessions = new Map<string, AccessDatabaseSession>();
   private disposed = false;
   private readonly sourceIdentity = crypto.randomBytes(8).toString('hex');
@@ -216,7 +220,7 @@ export class DatabaseBrowserSession {
               const rowCount = readSqliteCount(database, tableName);
               const hasRowId = readSqliteHasRowId(database, tableName, sqliteSchema);
               const schemaEditReason = readSchemaEditReason(database, tableName, hasRowId);
-              tables.push(this.createSource(
+              const source = this.createSource(
                 'sqlite',
                 fileName,
                 filePath,
@@ -226,7 +230,9 @@ export class DatabaseBrowserSession {
                 sqliteSchema,
                 hasRowId,
                 schemaEditReason
-              ));
+              );
+              source.rowIdAlias = sqliteRowIdAlias(database, source);
+              tables.push(source);
             }
             if (tableNames.length > 0) databaseLabels.push(`SQLite (.DB) - ${fileName}`);
           } finally {
@@ -337,7 +343,8 @@ export class DatabaseBrowserSession {
     }
     const source = await this.getWritableSource(tableId);
     if (source.kind === 'access') {
-      return this.accessMutation(source, 'create', await this.getAccessSession(source.filePath).createRow(source.name, values, autoBackup));
+      return this.accessMutation(source, 'create', await this.getAccessSession(source.filePath)
+        .createRow(source.name, values, autoBackup, writableIdxColumn(source)));
     }
     const entries = this.normalizeMutationValues(source, values);
     let rowId = 0;
@@ -360,6 +367,97 @@ export class DatabaseBrowserSession {
     const result: DatabaseMutationResult = {
       operation: 'create', tableId, rowCount: source.rowCount, backupPath, rowId,
     };
+    this.recordUndo(result, source.filePath);
+    return result;
+  }
+
+  async insertBlankRowAfter(tableId: string, rowId: unknown): Promise<DatabaseMutationResult> {
+    const autoBackup = this.autoBackupEnabled;
+    if (this.biff8Session) {
+      const result = this.biff8Session.insertBlankRowAfter(tableId, rowId, autoBackup);
+      this.recordUndo(result, this.biff8Session.filePathForTable(tableId));
+      return result;
+    }
+    const source = await this.getWritableSource(tableId);
+    if (source.kind === 'access') {
+      const column = writableIdxColumn(source);
+      if (!column) throw new Error('MDB 插入空行需要可写的整数 IDX 字段');
+      const result = await this.getAccessSession(source.filePath).insertBlankRowAfter(source.name, rowId, column, autoBackup);
+      return this.accessMutation(source, 'insert', result);
+    }
+    const anchor = normalizeRowId(rowId);
+    const next = anchor + 1;
+    if (!Number.isSafeInteger(next)) throw new Error('行号超出可安全插入的范围');
+    let rowIndex = 0;
+    const backupPath = await this.persistSqliteMutation(source, autoBackup, database => {
+      const table = quoteIdentifier(source.name);
+      if (!readPreparedScalar(database, `SELECT 1 FROM ${table} WHERE rowid = ?`, [anchor])) {
+        throw new Error('所选记录已不存在，请重新打开数据库');
+      }
+      rowIndex = readPreparedScalar(database, `SELECT count(*) FROM ${table} WHERE rowid <= ?`, [anchor]);
+      insertSqliteBlank(database, source, next);
+      if (readSqliteCount(database, source.name) !== source.rowCount + 1) throw new Error('插入后行数不符，已取消写入');
+    });
+    source.rowCount++;
+    this.refreshCatalogSource(source, 1);
+    const result: DatabaseMutationResult = {
+      operation: 'insert', tableId, rowCount: source.rowCount, backupPath, rowId: next, rowIndex,
+    };
+    this.recordUndo(result, source.filePath);
+    return result;
+  }
+
+  async renumberIdx(tableId: string): Promise<DatabaseMutationResult> {
+    const autoBackup = this.autoBackupEnabled;
+    if (this.biff8Session) {
+      const result = this.biff8Session.renumberIdx(tableId, autoBackup);
+      if (!result.unchanged) this.recordUndo(result, this.biff8Session.filePathForTable(tableId));
+      return result;
+    }
+    const source = await this.getWritableSource(tableId);
+    const column = writableIdxColumn(source);
+    if (!column) throw new Error('当前表没有可写的 IDX 字段');
+    const unchanged: DatabaseMutationResult = {
+      operation: 'renumber', tableId, rowCount: source.rowCount, backupPath: '', unchanged: true,
+    };
+    if (source.kind === 'access') {
+      const result = await this.getAccessSession(source.filePath).renumberIdx(source.name, column, autoBackup, true);
+      return result ? this.accessMutation(source, 'renumber', result) : unchanged;
+    }
+    const database = await this.getActiveSqlite(source.filePath);
+    const table = quoteIdentifier(source.name);
+    const field = quoteIdentifier(column);
+    const rows = readPreparedRows(database, `SELECT rowid AS id, ${field} AS value FROM ${table} ORDER BY rowid`, []);
+    if (rows.length !== source.rowCount) throw new Error('记录数量已变化，请重新打开数据库');
+    const changes = rows.map((row, index) => ({ id: normalizeRowId(row.id), value: row.value, index }))
+      .filter(row => String(row.value) !== String(row.index));
+    if (!changes.length) return unchanged;
+    const backupPath = await this.persistSqliteMutation(source, autoBackup, db => {
+      assertSqliteReorderSafe(db, source, column);
+      // A temporary disjoint range keeps both UNIQUE keys and INTEGER PRIMARY KEY aliases writable.
+      const unique = source.rowIdAlias === column || readPreparedRows(db, `PRAGMA index_list(${table})`, [])
+        .some(index => index.unique && readPreparedRows(db, `PRAGMA index_info(${quoteIdentifier(String(index.name))})`, [])
+          .some(entry => entry.name === column));
+      const statement = db.prepare(`UPDATE OR ABORT ${table} SET ${field} = ? WHERE rowid = ?`);
+      try {
+        if (unique) {
+          const base = Math.max(rows.length, readPreparedScalar(db, `SELECT MAX(CAST(${field} AS INTEGER)) FROM ${table}`, [])) + 1;
+          if (!Number.isSafeInteger(base + rows.length)) throw new Error('IDX 超出可安全重排的范围');
+          for (const row of changes) {
+            updateSqliteKey(db, statement, base + row.index, row.id);
+            if (source.rowIdAlias === column) row.id = base + row.index;
+          }
+        }
+        for (const row of changes) updateSqliteKey(db, statement, row.index, row.id);
+      } finally {
+        statement.free();
+      }
+      const saved = readPreparedRows(db, `SELECT ${field} AS value FROM ${table} ORDER BY rowid`, []);
+      if (saved.length !== rows.length || saved.some((row, index) => String(row.value) !== String(index))) {
+        throw new Error('IDX 顺序校验失败，已取消写入');
+      }
+    });
+    const result: DatabaseMutationResult = { operation: 'renumber', tableId, rowCount: rows.length, backupPath };
     this.recordUndo(result, source.filePath);
     return result;
   }
@@ -515,6 +613,7 @@ export class DatabaseBrowserSession {
     source.columns = source.sqliteSchema.map(column => column.name);
     source.columnTypes = Object.fromEntries(source.sqliteSchema.map(column => [column.name, column.type]));
     source.hasRowId = true;
+    source.rowIdAlias = sqliteRowIdAlias(await this.getActiveSqlite(source.filePath), source);
     source.editable = true;
     this.refreshCatalogSource(source, 0);
     const result: DatabaseMutationResult = {
@@ -660,7 +759,7 @@ export class DatabaseBrowserSession {
     }
     const where = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
     const total = readPreparedScalar(database, `SELECT COUNT(*) FROM ${tableName}${where}`, parameters);
-    const order = sortColumn ? ` ORDER BY ${quoteIdentifier(sortColumn)} ${sortDirection.toUpperCase()}` : '';
+    const order = sortColumn ? ` ORDER BY ${quoteIdentifier(sortColumn)} ${sortDirection.toUpperCase()}` : source.hasRowId ? ' ORDER BY rowid' : '';
     const rowIdentity = source.hasRowId ? 'rowid AS "__booRowId", ' : '';
     const rows = readPreparedRows(
       database,
@@ -714,8 +813,10 @@ export class DatabaseBrowserSession {
         }))) rows.push(row);
       if (index % 5000 === 4999) await yieldToEventLoop();
     }
-    if (sortColumn) {
-      rows.sort((left, right) => compareDatabaseValues(left[sortColumn], right[sortColumn], sortDirection));
+    // Access may store a newly inserted record at the physical end of the file.
+    const order = sortColumn || writableIdxColumn(source);
+    if (order) {
+      rows.sort((left, right) => compareDatabaseValues(left[order], right[order], sortColumn ? sortDirection : 'asc'));
     }
     return {
       tableId: source.id,
@@ -785,6 +886,10 @@ export class DatabaseBrowserSession {
     mutation: (database: SqlDatabase) => void
   ): Promise<string> {
     const database = await this.getActiveSqlite(source.filePath);
+    const expectedSha256 = this.activeSqlite?.sha256;
+    if (expectedSha256 !== fileSha256(source.filePath)) {
+      throw new Error('数据库已被其他程序修改，请重新打开后再操作');
+    }
     const backupPath = autoBackup ? createDatabaseBackup(source.filePath) : '';
     let exported: Uint8Array;
     try {
@@ -804,16 +909,19 @@ export class DatabaseBrowserSession {
       path.dirname(target),
       `.${path.basename(target)}.boo-write-${process.pid}-${crypto.randomBytes(8).toString('hex')}.tmp`
     );
+    let overwriteStarted = false;
     try {
       fs.writeFileSync(temporaryPath, exported, { flag: 'wx', mode: fs.statSync(target).mode & 0o777 });
+      if (expectedSha256 !== fileSha256(target)) throw new Error('数据库已被其他程序修改，请重新打开后再操作');
+      overwriteStarted = true;
       if (backupPath) fs.copyFileSync(temporaryPath, target);
       else fs.renameSync(temporaryPath, target);
     } catch (error) {
-      if (backupPath) {
+      if (backupPath && overwriteStarted) {
         try { fs.copyFileSync(backupPath, target); } catch { /* keep the original write error */ }
       }
       const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(backupPath ? `数据库写入失败，已尝试恢复备份: ${reason}` : `数据库写入失败: ${reason}`);
+      throw new Error(backupPath && overwriteStarted ? `数据库写入失败，已尝试恢复备份: ${reason}` : `数据库写入失败: ${reason}`);
     } finally {
       try { if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath); } catch { /* temporary cleanup is best effort */ }
     }
@@ -858,8 +966,10 @@ export class DatabaseBrowserSession {
     if (this.activeSqlite?.filePath === filePath) return this.activeSqlite.database;
     this.releaseActive();
     const SQL = await getSqlModule();
-    const database = new SQL.Database(fs.readFileSync(filePath));
-    this.activeSqlite = { filePath, database };
+    const bytes = fs.readFileSync(filePath);
+    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    const database = new SQL.Database(bytes);
+    this.activeSqlite = { filePath, database, sha256 };
     return database;
   }
 
@@ -889,6 +999,95 @@ export class DatabaseBrowserSession {
 
   private assertAvailable(): void {
     if (this.disposed) throw new Error('数据库查看会话已关闭');
+  }
+}
+
+function writableIdxColumn(source: TableSource): string | undefined {
+  if (!source.editable) return;
+  const column = source.columns.find(name => /^idx$/i.test(name)) ||
+    (source.kind === 'access' && source.columns.find(name =>
+      /^fld_idx$/i.test(name) || (/^(?:tbl_)?stditems?$/i.test(source.name) && /^fld_index$/i.test(name))));
+  if (!column || source.readonlyColumns?.includes(column)) return;
+  const type = source.columnTypes[column] || '';
+  if (source.kind === 'access' ? !/^(byte|integer|long)$/i.test(type) : /blob|binary/i.test(type)) return;
+  return column;
+}
+
+function sqliteRowIdAlias(db: SqlDatabase, source: TableSource): string | undefined {
+  const keys = source.sqliteSchema.filter(column => column.primaryKeyOrder);
+  if (!source.hasRowId || keys.length !== 1 || !/^integer$/i.test(keys[0].type)) return;
+  // INTEGER PRIMARY KEY DESC has a separate index and does not alias rowid.
+  const indexes = readPreparedRows(db, `PRAGMA index_list(${quoteIdentifier(source.name)})`, []);
+  if (!indexes.some(index => index.origin === 'pk')) return keys[0].name;
+}
+
+function assertSqliteReorderSafe(db: SqlDatabase, source: TableSource, column?: string): void {
+  if (readPreparedScalar(db, "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE", [source.name])) {
+    throw new Error('此表包含触发器，无法安全插入空行或重排 IDX');
+  }
+  if (!column) return;
+  for (const name of readSqliteTableNames(db)) {
+    for (const key of readPreparedRows(db, `PRAGMA foreign_key_list(${quoteIdentifier(name)})`, [])) {
+      if ((name === source.name && String(key.from).toLowerCase() === column.toLowerCase()) ||
+          (String(key.table).toLowerCase() === source.name.toLowerCase() &&
+            (!key.to || String(key.to).toLowerCase() === column.toLowerCase()))) {
+        throw new Error(`字段 ${column} 关联了外键，无法安全修改编号`);
+      }
+    }
+  }
+}
+
+function updateSqliteKey(db: SqlDatabase, statement: SqlStatement, value: number, rowId: number): void {
+  statement.bind([value, rowId]);
+  statement.step();
+  if (db.getRowsModified() !== 1) throw new Error('记录定位失败，已取消写入');
+}
+
+function insertSqliteBlank(db: SqlDatabase, source: TableSource, next: number): void {
+  const table = quoteIdentifier(source.name);
+  const alias = source.rowIdAlias;
+  assertSqliteReorderSafe(db, source, alias);
+  // Move only the contiguous occupied rowids. Leave all user fields (including
+  // a normal Idx column) untouched. Never renumber a different primary key.
+  const occupied = readPreparedRows(db, `SELECT rowid AS id FROM ${table} WHERE rowid >= ? ORDER BY rowid`, [next]);
+  let gap = next;
+  for (const row of occupied) {
+    if (row.id !== gap) break;
+    gap++;
+  }
+  if (!Number.isSafeInteger(gap)) throw new Error('行号超出可安全插入的范围');
+  if (gap > next) {
+    if (alias && alias !== writableIdxColumn(source)) throw new Error(`插入会改变主键 ${alias}，请改用“新增记录”`);
+    const shift = db.prepare(`UPDATE OR ABORT ${table} SET rowid = ? WHERE rowid = ?`);
+    try {
+      for (let id = gap - 1; id >= next; id--) updateSqliteKey(db, shift, id + 1, id);
+    } finally {
+      shift.free();
+    }
+  }
+  const fields = ['rowid'];
+  const values: unknown[] = [next];
+  for (const column of source.sqliteSchema) {
+    if (column.name === alias) continue;
+    const field = quoteIdentifier(column.name);
+    if (/^idx$/i.test(column.name)) {
+      fields.push(field);
+      if (!column.notNull && !column.primaryKeyOrder) values.push(null);
+      else {
+        const value = readPreparedScalar(db, `SELECT MAX(CAST(${field} AS INTEGER)) FROM ${table}`, []) + 1;
+        if (!Number.isSafeInteger(value)) throw new Error('没有可安全分配的 IDX');
+        values.push(value);
+      }
+    } else if (column.notNull && (column.defaultValue === null || /^null$/i.test(column.defaultValue))) {
+      if (column.primaryKeyOrder || /BLOB/i.test(column.type)) throw new Error(`字段 ${column.name} 不能为空，请改用“新增记录”`);
+      fields.push(field);
+      values.push(/CHAR|TEXT|CLOB/i.test(column.type) ? '' : 0);
+    }
+  }
+  runPreparedStatement(db,
+    `INSERT OR ABORT INTO ${table} (${fields.join(', ')}) VALUES (${fields.map(() => '?').join(', ')})`, values);
+  if (readPreparedRows(db, `PRAGMA foreign_key_check(${table})`, []).length) {
+    throw new Error('空行无法通过外键检查，已取消写入');
   }
 }
 
@@ -1063,6 +1262,9 @@ function normalizeMutationValue(value: unknown, declaredType: string): unknown {
 }
 
 function normalizeRowId(value: unknown): number {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^-?\d+$/.test(value))) {
+    throw new Error('记录标识无效，请刷新数据库后重试');
+  }
   const rowId = Number(value);
   if (!Number.isSafeInteger(rowId)) throw new Error('记录标识无效，请刷新数据库后重试');
   return rowId;
@@ -1154,6 +1356,8 @@ function toPublicTableInfo(source: TableSource): DatabaseTableInfo {
     columnLabels: { ...source.columnLabels },
     columnDescriptions: { ...source.columnDescriptions },
     editable: source.editable,
+    idxColumn: writableIdxColumn(source),
+    rowIdAlias: source.rowIdAlias,
     readonlyColumns: source.readonlyColumns ? [...source.readonlyColumns] : undefined,
     editReason: source.editReason,
     schemaEditable: source.schemaEditable,

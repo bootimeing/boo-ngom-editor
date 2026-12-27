@@ -269,6 +269,39 @@ function Add-Where($Command, $Where, $Columns) {
     return ' WHERE ' + ($parts -join ' AND ')
 }
 
+function Invoke-IdxMoves($Connection, $Transaction, $Table, $Columns, $Operation) {
+    $name = [string](Get-Property $Operation 'column')
+    $pairs = Get-Property $Operation 'pairs'
+    if ($pairs -isnot [array] -or $pairs.Count -eq 0 -or $pairs.Count -gt 20000 -or $pairs.Count % 2 -ne 0) {
+        throw 'Expected 1 to 10000 Access IDX moves per batch.'
+    }
+    if (-not $Columns.ContainsKey($name) -or
+        ($name -notmatch '^(idx|fld_idx)$' -and ($name -ine 'fld_index' -or $Table.name -notmatch '^(tbl_)?stditems?$'))) {
+        throw 'Expected an Access IDX column.'
+    }
+    $field = $Columns[$name]
+    if ($field.type -notin @('byte', 'integer', 'long')) { throw 'Expected an integer Access IDX.' }
+    $quoted = Quote-Identifier $field.name
+    $command = $Connection.CreateCommand()
+    try {
+        $command.Transaction = $Transaction
+        $command.CommandText = 'UPDATE ' + (Quote-Identifier $Table.name) + ' SET ' + $quoted + ' = ? WHERE ' + $quoted + ' = ?'
+        Add-ValueParameter $command $field 0 $true
+        Add-ValueParameter $command $field 0 $false
+        for ($i = 0; $i -lt $pairs.Count; $i += 2) {
+            $from = $pairs[$i]
+            $to = $pairs[$i + 1]
+            if (($from -isnot [int] -and $from -isnot [long]) -or ($to -isnot [int] -and $to -isnot [long])) {
+                throw 'Access IDX values must be integers.'
+            }
+            $command.Parameters[0].Value = [int]$to
+            $command.Parameters[1].Value = [int]$from
+            if ($command.ExecuteNonQuery() -ne 1) { throw 'An Access IDX move must affect exactly one row.' }
+        }
+        return ($pairs.Count / 2)
+    } finally { $command.Dispose() }
+}
+
 function Invoke-Mutation($Request, [string]$Path) {
     if ([IO.Path]::GetFileName($Path) -notlike '.boo-access-*.mdb') { throw 'MDB mutations require an isolated .boo-access-*.mdb candidate.' }
     $tableName = [string](Get-Property $Request 'tableName')
@@ -289,6 +322,10 @@ function Invoke-Mutation($Request, [string]$Path) {
         foreach ($operation in $operations) {
             Assert-PlainObject $operation 'operation'
             $kind = [string](Get-Property $operation 'kind')
+            if ($kind -ceq 'moveIdx') {
+                $affectedRows += Invoke-IdxMoves $connection $transaction $table $columns $operation
+                continue
+            }
             if ($kind -cnotin @('create', 'update', 'delete')) { throw 'Unsupported Access mutation kind.' }
             $command = $connection.CreateCommand()
             try {

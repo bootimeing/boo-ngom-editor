@@ -52,15 +52,7 @@ import { VariableListProvider, registerVariableListRefresh } from './providers/v
 import {
   VariableListOccurrence, VariableListOptions, VariableListScanner, VariableListUsage, isCatalogSystemField, variableListPathKey, variableListSourceSummary,
 } from './utils/variable-list';
-import {
-  NestedConfigValueRequest,
-  NestedConfigValueResult,
-  NestedListDataRequest,
-  NestedListDataResult,
-  NestedTableDataRequest,
-  NestedTableDataResult,
-} from './utils/nested-variable-analysis';
-import { MAX_STATISTICS_TABLE_BYTES, readStatisticsTableData } from './utils/statistics-table-data';
+import { createVariableData, findAncestorDirectory, statisticsFileInput } from './utils/variable-data';
 import {
   CommandEntry,
   CommandsData,
@@ -398,6 +390,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
   const blockCache = new BlockStackCache();
   let hoverMarkupIndex = buildSayMarkupIndex([]);
   const pendingMissingFileCreations = new Map<string, Promise<vscode.Uri | undefined>>();
+  const variableData = createVariableData(log);
   const mapCodeCache = new Map<string, { stamp: string; codes: Set<string> }>();
   let candidateUsageCache: { workspaceKey: string; usage: CandidateUsage } | undefined;
   let candidateUsageGeneration = 0;
@@ -509,11 +502,8 @@ export function activateAssistant(context: vscode.ExtensionContext) {
       engine: () => target?.engine ?? normalizeEngineId(vscode.workspace.getConfiguration('boo').get<string>('engine', 'GOM')),
       standaloneScripts: !target,
       systemField: (name, subscript) => isCatalogSystemField(targetIndex ?? languageIndex, name, subscript),
-      nestedOptions: file => ({
-        resolveConfigValues: request => resolveNestedConfigValues(file, request, drafts, target?.allowFile),
-        resolveTableData: request => resolveNestedTableData(file, request, drafts, target?.allowFile),
-        resolveListData: request => resolveNestedListData(file, request, drafts, target?.allowFile),
-      }),
+      nestedOptions: drafts || target ? file => variableData.options(file, { drafts, allowFile: target?.allowFile }) : undefined,
+      mapInfoPath: !withDrafts && !target ? file => mapInfoPathForFile(file) : undefined,
       mapRanges: (text, file) => {
         if (target) {
           const mapFile = mapInfoPathForFile(file,drafts);
@@ -2390,182 +2380,6 @@ export function activateAssistant(context: vscode.ExtensionContext) {
     return undefined;
   }
 
-  type IniSections = Map<string, Map<string, string[]>>;
-  const nestedConfigCache = new Map<string, { stamp: string; sections: IniSections }>();
-  const nestedTableCache = new Map<string, {
-    stamp: string;
-    result: NestedTableDataResult | undefined;
-  }>();
-  const nestedListCache = new Map<string, {
-    stamp: string;
-    result: NestedListDataResult | undefined;
-  }>();
-
-  function statisticsFileInput(file: string, drafts?: ReadonlyMap<string, string>) {
-    const draft = drafts?.get(variableListPathKey(file));
-    if (draft !== undefined) return {
-      stamp: 'draft:' + draft, size: Buffer.byteLength(draft, 'utf8'),
-      text: () => draft, bytes: () => Buffer.from(draft, 'utf8'),
-    };
-    const stat = fs.statSync(file);
-    return {
-      stamp: `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`, size: stat.size,
-      text: () => decodeTextFile(fs.readFileSync(file)).text, bytes: () => fs.readFileSync(file),
-    };
-  }
-
-  function resolveNestedConfigValues(
-    sourceFile: string,
-    request: NestedConfigValueRequest,
-    drafts?: ReadonlyMap<string, string>,
-    allowFile?: (file: string) => boolean,
-  ): NestedConfigValueResult | undefined {
-    if (!request.path || /<\$/i.test(request.path)) return undefined;
-    const configPath = resolveNestedDataFile(sourceFile, request.path, drafts, allowFile);
-    if (!configPath) return undefined;
-
-    let input: ReturnType<typeof statisticsFileInput>;
-    try { input = statisticsFileInput(configPath, drafts); } catch { return undefined; }
-    const stamp = input.stamp;
-    let cached = nestedConfigCache.get(configPath);
-    if (!cached || cached.stamp !== stamp) {
-      try {
-        cached = { stamp, sections: parseIniSections(input.text()) };
-        nestedConfigCache.set(configPath, cached);
-      } catch {
-        return undefined;
-      }
-    }
-
-    const dynamicSection = /<\$/i.test(request.section);
-    const dynamicKey = /<\$/i.test(request.key);
-    const sections = dynamicSection
-      ? [...cached.sections.values()]
-      : [cached.sections.get(
-        request.section.replace(/^['"]|['"]$/g, '').trim().toUpperCase(),
-      )].filter((section): section is Map<string, string[]> => section !== undefined);
-    if (sections.length === 0) return undefined;
-    if (dynamicKey) {
-      const values = sections.flatMap(section => [...section.values()].flat());
-      return values.length > 0 ? { values, complete: true } : undefined;
-    }
-    const key = request.key.replace(/^['"]|['"]$/g, '').trim().toUpperCase();
-    const values = sections.flatMap(section => section.get(key) || []);
-    return values && values.length > 0 ? { values, complete: true } : undefined;
-  }
-
-  function resolveNestedTableData(
-    sourceFile: string,
-    request: NestedTableDataRequest,
-    drafts?: ReadonlyMap<string, string>,
-    allowFile?: (file: string) => boolean,
-  ): NestedTableDataResult | undefined {
-    if (!request.path || /<\$/i.test(request.path)) return undefined;
-    const tablePath = resolveNestedDataFile(sourceFile, request.path, drafts, allowFile);
-    if (!tablePath) return undefined;
-
-    let input: ReturnType<typeof statisticsFileInput>;
-    try { input = statisticsFileInput(tablePath, drafts); } catch { return undefined; }
-    const stamp = input.stamp;
-    const cacheKey = `${request.format}:${tablePath}`;
-    const cached = nestedTableCache.get(cacheKey);
-    if (cached?.stamp === stamp) return cached.result;
-
-    let result: NestedTableDataResult | undefined;
-    try {
-      if (input.size <= MAX_STATISTICS_TABLE_BYTES) {
-        result = readStatisticsTableData(input.bytes(), request.format,
-          reason => log(`变量统计表格读取未完成：${tablePath}；${reason}`));
-      } else log(`变量统计表格读取未完成：${tablePath}；超过 16 MiB 读取上限`);
-    } catch {
-      result = undefined;
-    }
-    nestedTableCache.set(cacheKey, { stamp, result });
-    return result;
-  }
-
-  function resolveNestedListData(
-    sourceFile: string,
-    request: NestedListDataRequest,
-    drafts?: ReadonlyMap<string, string>,
-    allowFile?: (file: string) => boolean,
-  ): NestedListDataResult | undefined {
-    if (!request.path || /<\$/i.test(request.path)) return undefined;
-    const listPath = resolveNestedDataFile(sourceFile, request.path, drafts, allowFile);
-    if (!listPath) return undefined;
-
-    let input: ReturnType<typeof statisticsFileInput>;
-    try { input = statisticsFileInput(listPath, drafts); } catch { return undefined; }
-    const stamp = input.stamp;
-    const cached = nestedListCache.get(listPath);
-    if (cached?.stamp === stamp) return cached.result;
-
-    let result: NestedListDataResult | undefined;
-    try {
-      result = {
-        lines: input.text().split(/\r\n|\n|\r/),
-        complete: true,
-      };
-    } catch {
-      result = undefined;
-    }
-    nestedListCache.set(listPath, { stamp, result });
-    return result;
-  }
-
-  function resolveNestedDataFile(sourceFile: string, rawPath: string, drafts?: ReadonlyMap<string, string>,
-    allowFile?: (file: string) => boolean): string | undefined {
-    const envirRoot = findAncestorDirectory(sourceFile, 'Envir');
-    if (!envirRoot) return undefined;
-    const relativePath = rawPath.replace(/^['"]|['"]$/g, '');
-    const withoutParentPrefix = relativePath.replace(/^(?:\.\.[\\/])+/, '');
-    const candidates = [
-      path.resolve(path.dirname(sourceFile), relativePath),
-      path.resolve(envirRoot, 'Market_Def', relativePath),
-      path.resolve(envirRoot, relativePath),
-      path.resolve(envirRoot, withoutParentPrefix),
-    ];
-    return candidates.find(candidate => {
-      if (allowFile && !allowFile(candidate)) return false;
-      if (drafts?.has(variableListPathKey(candidate))) return true;
-      try { return fs.statSync(candidate).isFile(); } catch { return false; }
-    });
-  }
-
-  function findAncestorDirectory(filePath: string, directoryName: string): string | undefined {
-    let current = path.dirname(filePath);
-    while (true) {
-      if (path.basename(current).toUpperCase() === directoryName.toUpperCase()) return current;
-      const parent = path.dirname(current);
-      if (parent === current) return undefined;
-      current = parent;
-    }
-  }
-
-  function parseIniSections(text: string): IniSections {
-    const sections: IniSections = new Map();
-    let current: Map<string, string[]> | undefined;
-    for (const rawLine of text.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || isScriptCommentLine(line)) continue;
-      const section = /^\[([^\]]+)\]$/.exec(line);
-      if (section) {
-        const name = section[1].trim().toUpperCase();
-        current = sections.get(name) || new Map<string, string[]>();
-        sections.set(name, current);
-        continue;
-      }
-      if (!current) continue;
-      const separator = line.indexOf('=');
-      if (separator <= 0) continue;
-      const key = line.slice(0, separator).trim().toUpperCase();
-      const values = current.get(key) || [];
-      values.push(line.slice(separator + 1).trim());
-      current.set(key, values);
-    }
-    return sections;
-  }
-
   async function analyzeVariables() {
     const wsFolders = vscode.workspace.workspaceFolders;
     if (!wsFolders || wsFolders.length === 0) {
@@ -3130,20 +2944,24 @@ tr:hover{background:#2a2a2a}
   );
 
   // ---- 变量侧边栏 ----
+  const resetVariableJumps = () => {
+    _varOccurrences.clear();
+    _varCycleIdx.clear();
+  };
   const varProvider = new VariableListProvider({
     ...variableScanOptions(),
+    omitNamedTargets: true,
+    background: true,
     workspaceState: context.workspaceState,
+    reset: resetVariableJumps,
     publish: snapshot => {
-      _varOccurrences.clear();
-      _varCycleIdx.clear();
+      resetVariableJumps();
       for (const [name, positions] of snapshot.occurrences) _varOccurrences.set(name, positions);
     },
     log: message => outputChannel.appendLine(message),
     invalidateDependencies: () => {
       invalidateCandidateUsage();
-      nestedConfigCache.clear();
-      nestedTableCache.clear();
-      nestedListCache.clear();
+      variableData.clear();
       mapCodeCache.clear();
     },
   });
@@ -3152,10 +2970,8 @@ tr:hover{background:#2a2a2a}
     vscode.window.registerTreeDataProvider('boo.varView', varProvider)
   );
   context.subscriptions.push(
-    vscode.commands.registerCommand('boo.refreshVariables', () => {
-      varProvider.clearCache();
-      vscode.window.setStatusBarMessage('变量列表已刷新', 2000);
-    })
+    vscode.commands.registerCommand('boo.refreshVariables', () => varProvider.refreshNow()),
+    vscode.commands.registerCommand('boo.rebuildVariables', () => varProvider.refreshNow(true))
   );
 
   context.subscriptions.push(
@@ -3170,8 +2986,8 @@ tr:hover{background:#2a2a2a}
     })
   );
 
-  // M2 重载与手动刷新共用强制失效入口，保存后由 Provider 合并更新。
-  const refreshVarTree = () => varProvider.clearCache();
+  // M2 和保存都复用未变化的脚本分析结果。
+  const refreshVarTree = () => varProvider.recheck();
   _refreshVarTree = refreshVarTree;
   context.subscriptions.push({ dispose: () => { if (_refreshVarTree === refreshVarTree) _refreshVarTree = null; } });
 
@@ -3236,6 +3052,16 @@ tr:hover{background:#2a2a2a}
     panel.onDidDispose(() => trackedPanels.delete(id));
     trackedPanels.set(id, panel);
     return panel;
+  }
+
+  // 同一次包裹中的所有选区共用一个撤销步骤。
+  function registerColorWrapper(command: string, suffix: string) {
+    return vscode.commands.registerTextEditorCommand(command, (editor, editBuilder) => {
+      for (const selection of editor.selections) {
+        if (selection.isEmpty) continue;
+        editBuilder.replace(selection, `{${editor.document.getText(selection)}${suffix}}`);
+      }
+    });
   }
 
   // 注册命令
@@ -3422,14 +3248,9 @@ progress::-webkit-progress-value{background:linear-gradient(90deg,#0ea5e9,#00d4f
       editor.edit(eb => eb.replace(selection, transformed));
     }),
 
-    // ---- 选中文字添加固定颜色 (Ctrl+E)，所有选区共用一次可撤销编辑 ----
-    vscode.commands.registerTextEditorCommand('boo.wrapFColor250', (editor, editBuilder) => {
-      for (const selection of editor.selections) {
-        if (selection.isEmpty) continue;
-        const text = editor.document.getText(selection);
-        editBuilder.replace(selection, `{${text}/fcolor=250}`);
-      }
-    }),
+    // ---- 选中文字添加固定颜色 (Ctrl+E / Ctrl+R) ----
+    registerColorWrapper('boo.wrapFColor250', '/fcolor=250'),
+    registerColorWrapper('boo.wrapPipeColor250', '|250:0:1'),
 
     // ---- 变量转STR包裹 (Ctrl+D) ----
     vscode.commands.registerCommand('boo.wrapVariable', async () => {
@@ -4166,6 +3987,8 @@ el.textContent=e.data.text||'扫描完成';
         }
         if (
           msg.type === 'createDatabaseRow' ||
+          msg.type === 'insertDatabaseRowAfter' ||
+          msg.type === 'renumberDatabaseIdx' ||
           msg.type === 'updateDatabaseRow' ||
           msg.type === 'updateDatabaseRows' ||
           msg.type === 'deleteDatabaseRow' ||
@@ -4208,6 +4031,10 @@ el.textContent=e.data.text||'扫描完成';
                 tableId,
                 msg.values && typeof msg.values === 'object' ? msg.values : {}
               );
+            } else if (msg.type === 'insertDatabaseRowAfter') {
+              result = await databaseSession.insertBlankRowAfter(tableId, msg.rowId);
+            } else if (msg.type === 'renumberDatabaseIdx') {
+              result = await databaseSession.renumberIdx(tableId);
             } else if (msg.type === 'updateDatabaseRow') {
               result = await databaseSession.updateRow(
                 tableId,

@@ -7,6 +7,7 @@ import { localControlContract, localControlIdentity, localControlValueAccepted, 
 import { resolveStateItemImageReference } from '../utils/item-image';
 import { legendColor, resolveLegendColorIndex } from '../utils/legend-colors';
 import { resolveMonsterRepresentativeAsset } from '../utils/monster-image';
+import { normalizeScriptVariableName } from '../utils/variable-statistics';
 import { NestedVariableAnalysisOptions } from '../utils/nested-variable-analysis';
 import {
   findScriptCommandInvocations,
@@ -84,6 +85,7 @@ import {
   DialogSayTraceLine,
   resolveDialogVariables,
 } from './variable-resolver';
+import { previewUiAction } from './preview-ui-actions';
 
 const MAX_CANVAS_SIZE = 4096;
 const DEFAULT_PREVIEW_WIDTH = 800;
@@ -182,6 +184,8 @@ interface StatementMonsterControl {
 }
 
 export interface ParseNpcDialogOptions {
+  previewMode?: 'run' | 'layout';
+  previewSample?: number;
   /** Physical primary labels only; imported QuestDiary labels cannot impersonate QFunction content. */
   addDlgLocalLabels?: readonly string[];
   previewPath?: readonly import('./variable-resolver').DialogPreviewCall[];
@@ -243,13 +247,18 @@ function parseNpcDialogDocumentInternal(
   );
   const conditionGroups = coalescedConditions.groups;
   renumberVisibleConditionTitles(conditionGroups);
+  const runMode = options.previewValues !== undefined && options.previewMode !== 'layout';
   const variableResolution = resolveDialogVariables(text, {
+    activeExecutionOnly: runMode,
     rootLabel: root.label,
-    targetLabels: reachable.map(section => section.label),
+    targetLabels: options.previewMode === 'layout' && options.engine === 'GOM' && options.previewValues !== undefined
+      ? layoutTargetLabels(reachable, root, options)
+      : reachable.map(section => section.label),
     engine: options.engine,
     conditionStates: coalescedConditions.expandedStates,
     dataOptions: options.dataOptions,
     previewValues: options.previewValues,
+    previewSample: options.previewSample,
     previewCall: options.previewCall,
     previewPath: options.previewPath,
   });
@@ -265,9 +274,12 @@ function parseNpcDialogDocumentInternal(
     coalescedConditions.aliases
   );
   const actUiPreviews = actUiCollection.previews;
+  const actionLabels = new Set(actUiCollection.entries.map(item => normalizeLabel(item.preview.sourceLabel)));
   const schemasByToken = groupSchemas(options.catalog);
   const scenes: DialogScene[] = [];
+  const executedLabels = new Set(variableResolution.executedLabels || []);
   for (const section of reachable) {
+    const executed = executedLabels.has(normalizeLabel(section.label));
     const sectionScenes = parseSectionScenes(
       text,
       linesByNumber,
@@ -277,8 +289,10 @@ function parseNpcDialogDocumentInternal(
       schemasByToken,
       coalescedConditions.aliases,
       sourceDocument,
-      variableResolution.byLabel.get(normalizeLabel(section.label))
+      variableResolution.byLabel.get(normalizeLabel(section.label)),
+      runMode
     );
+    if (runMode && !executed) for (const scene of sectionScenes) scene.inactiveInRun = true;
     for (const element of sectionScenes.flatMap(scene => scene.elements)) {
       if (element.sayOccurrence !== undefined) continue;
       const events = variableResolution.byLabel.get(normalizeLabel(section.label))?.sayEvents
@@ -305,7 +319,23 @@ function parseNpcDialogDocumentInternal(
         sourceDocument,
         variableResolution.byLabel.get(normalizeLabel(section.label))
       );
-      if (fallback) scenes.push(fallback);
+      if (fallback) {
+        if (runMode && (!executed || section.lines.some(line => /^(?:SAY|ELSESAY)$/.test(directiveName(line.text, options.engine) || '')))) {
+          fallback.inactiveInRun = true;
+        }
+        scenes.push(fallback);
+      } else if (runMode && section !== root && (actionLabels.has(normalizeLabel(section.label))
+        || (options.engine === 'GOM' && section.lines.some(line =>
+          /^\s*(?:#CALL(?:EX)?\s+\[[^\]]+\]|GOTO)\s+@[^\s\[\]{}()<>|$;]+/i.test(line.text))))) {
+        // Keep a navigation identity for a callback which contains just a
+        // card or forwards to a helper imported only on the selected click.
+        scenes.push({
+          id: normalizeLabel(section.label) + ':forwarder', title: section.label, sourceLabel: section.label,
+          marker: '#SAY', inactiveInRun: true, conditions: [], conditionOperators: [], previewPath: {},
+          conditionSummary: '', sourceStart: section.start, sourceEnd: section.end,
+          elements: [], unsupportedStatements: [], warnings: [], resolvedVariables: [],
+        });
+      }
     }
   }
 
@@ -375,7 +405,6 @@ function parseNpcDialogDocumentInternal(
       }
     }
   }
-  const canvas = calculateCanvasSize(scenes, options.offsets);
   applyShowPositionedBackgroundLayout(scenes, {
     width: DEFAULT_PREVIEW_WIDTH,
     height: DEFAULT_PREVIEW_HEIGHT,
@@ -423,7 +452,7 @@ function parseNpcDialogDocumentInternal(
           && pages.filter(item => item.sourceLabel.toLowerCase() === doubleTarget.toLowerCase()).length === 1) {
           element.localDoubleClickTarget = doubleTarget;
         }
-        const sharesParameterizedTarget = element.statementId === 'text-link' && (Boolean(element.executionRootLabel && Number.isInteger(element.sayOccurrence)) || page.elements.some(peer => peer.inputPreview) || (variableResolution.previewPath?.length || 0) > 0 || page.elements.some(peer => (
+        const sharesParameterizedTarget = element.statementId === 'text-link' && (runMode || Boolean(element.executionRootLabel && Number.isInteger(element.sayOccurrence)) || page.elements.some(peer => peer.inputPreview) || (variableResolution.previewPath?.length || 0) > 0 || page.elements.some(peer => (
           peer.statementId === 'text-link-params' && peer.runtimeActionPreview?.link?.toLowerCase() === target?.toLowerCase()
         )));
         const legacyButton = (options.engine === 'GOM' && /^<(?:&)?(?:TEXT|IMG|IMGEX|PLAYIMG):/i.test(element.raw))
@@ -489,15 +518,14 @@ function parseNpcDialogDocumentInternal(
       .map(page => normalizeLabel(page.sourceLabel)));
     if (surfacePageLabels.size === 0) surfacePageLabels.add(normalizeLabel(root.label));
     const activeSurfaceActionLines = new Set(variableResolution.activeSurfaceActionLines || []);
-    const executedLabels = new Set(variableResolution.executedLabels || []);
     const currentConditionStates = new Map(conditionGroups.map(group => [group.id, group.satisfied]));
     const actUiSurfaceEntries = actUiCollection.entries.filter(item => {
       const label = normalizeLabel(item.preview.sourceLabel);
-      return executedLabels.has(label) || surfacePageLabels.has(label);
+      return executedLabels.has(label) || (!runMode && surfacePageLabels.has(label));
     });
     const visibleActUiEntries = actUiSurfaceEntries.filter(item => {
       if (item.conditionGroupId && item.branch) {
-        const satisfied = currentConditionStates.get(item.conditionGroupId) === true;
+        const satisfied = currentConditionStates.get(item.conditionGroupId) !== false;
         if (item.branch === 'act' ? !satisfied : satisfied) return false;
       }
       const label = normalizeLabel(item.preview.sourceLabel);
@@ -509,7 +537,8 @@ function parseNpcDialogDocumentInternal(
       return activeInPreview ? { ...item.preview, activeInPreview: true } : item.preview;
     });
     const visibleConditionIds = new Set([
-      ...scenes.flatMap(scene => scene.conditionGroupId ? [scene.conditionGroupId] : []),
+      ...scenes.flatMap(scene => scene.conditionGroupId && (!runMode || executedLabels.has(normalizeLabel(scene.sourceLabel)))
+        ? [scene.conditionGroupId] : []),
       // Keep the condition editable even when its current branch hides the
       // card. Text inputs from that hidden card remain absent until the user
       // selects the branch and it becomes an actual visible surface.
@@ -532,7 +561,7 @@ function parseNpcDialogDocumentInternal(
       );
     }
     pages = composeDialogPages(scenes, publishedConditionGroups);
-    const surfaceControlLabels = new Set([...surfacePageLabels, ...executedLabels]);
+    const surfaceControlLabels = runMode ? executedLabels : new Set([...surfacePageLabels, ...executedLabels]);
     const surfaceControlVariables = uniqueVariables(
       [...(variableResolution.surfaceControlVariables || new Map())]
         .filter(([label]) => surfaceControlLabels.has(normalizeLabel(label)))
@@ -549,10 +578,23 @@ function parseNpcDialogDocumentInternal(
       surfaceControlVariables
     );
   }
+  const canvas = calculateCanvasSize(runMode ? pages : scenes, options.offsets);
+  let activeLabel = variableResolution.previewPath?.at(-1)?.targetLabel || root.label;
+  if (runMode && executionTrace?.length) {
+    const rendered = new Set(pages.filter(page => !page.executionPreview &&
+      (page.elements.length || page.background || page.addDlgWindow)).map(page => normalizeLabel(page.sourceLabel)));
+    if (!rendered.has(normalizeLabel(activeLabel))) {
+      const firstOutput = executionTrace.find(event => rendered.has(normalizeLabel(event.sourceLabel)));
+      if (firstOutput) activeLabel = firstOutput.sourceLabel;
+    }
+  }
   return {
+    previewMode: runMode ? 'run' : options.previewMode,
+    previewSample: options.previewSample,
+    hasRandomSamples: variableResolution.hasRandomSamples,
     previewNavigation: variableResolution.previewPath === undefined ? undefined : {
       calls: variableResolution.previewPath,
-      activeLabel: variableResolution.previewPath.at(-1)?.targetLabel || root.label,
+      activeLabel,
     },
     uri: options.uri,
     fileName: options.fileName,
@@ -585,14 +627,14 @@ export function reflowNpcDialogLayout(model: NpcDialogDocumentModel): void {
   for (const scene of model.scenes) {
     applyContainerLayout(scene.elements, model.offsets, scene.warnings);
   }
-  const canvas = calculateCanvasSize(model.scenes, model.offsets);
+  model.pages = composeDialogPages(model.scenes, model.conditionGroups);
+  const canvas = calculateCanvasSize(model.previewMode === 'run' ? model.pages : model.scenes, model.offsets);
   applyShowPositionedBackgroundLayout(model.scenes, {
     width: model.clientWidth || DEFAULT_PREVIEW_WIDTH,
     height: model.clientHeight || DEFAULT_PREVIEW_HEIGHT,
   });
   model.canvasWidth = canvas.width;
   model.canvasHeight = canvas.height;
-  model.pages = composeDialogPages(model.scenes, model.conditionGroups);
 }
 
 export function composeDialogPages(
@@ -604,6 +646,7 @@ export function composeDialogPages(
   return orderedLabels.map(sourceLabel => {
     const pageScenes = scenes.filter(scene => scene.sourceLabel === sourceLabel);
     const activeScenes = pageScenes.filter(scene => {
+      if (scene.inactiveInRun) return false;
       if (!scene.conditionGroupId || scene.conditions.length === 0) return true;
       const satisfied = states.get(scene.conditionGroupId) === true;
       return scene.marker === '#ELSESAY' ? !satisfied : satisfied;
@@ -615,7 +658,7 @@ export function composeDialogPages(
     // resurrected after a matching CLOSE in a later output block.
     const background = activeScenes.at(-1)?.background;
     const addDlgWindow = activeScenes.find(scene => scene.addDlgWindow)?.addDlgWindow
-      || pageScenes.find(scene => scene.addDlgWindow)?.addDlgWindow;
+      || pageScenes.find(scene => !scene.inactiveInRun && scene.addDlgWindow)?.addDlgWindow;
     return {
       id: `PAGE:${normalizeLabel(sourceLabel)}`,
       executionPreview: pageScenes.some(scene => scene.executionPreview) || undefined,
@@ -845,6 +888,25 @@ function findFunctionAtOffset(
     || [...sections].reverse().find(section => section.start <= cursorOffset);
 }
 
+/** Resolve visible source pages and their helpers, not every /@ business handler. */
+function layoutTargetLabels(sections: readonly ScriptFunctionSection[], root: ScriptFunctionSection, options: ParseNpcDialogOptions): string[] {
+  const byName = new Map(sections.map(section => [normalizeLabel(section.label), section]));
+  const selected = new Set([normalizeLabel(root.label)]);
+  for (const call of options.previewPath || []) selected.add(normalizeLabel(call.targetLabel));
+  for (const section of sections) {
+    if (section.lines.some(line => /^\s*(?:#(?:ELSE)?SAY\b|<[^>]+>)/i.test(line.text))) {
+      selected.add(normalizeLabel(section.label));
+    }
+  }
+  for (const key of selected) {
+    for (const line of byName.get(key)?.lines || []) {
+      if (!/^\s*#?GOTO\b/i.test(line.text)) continue;
+      for (const target of gotoTargetsOnLine(line.text, options.engine)) selected.add(normalizeLabel(target));
+    }
+  }
+  return sections.filter(section => selected.has(normalizeLabel(section.label))).map(section => section.label);
+}
+
 interface LinkedFunctionReference {
   target: string;
   surface: boolean;
@@ -953,6 +1015,7 @@ function conditionGroupsLeadingToVisibleUi(
         continue;
       }
       if (!actionContext || !currentConditionId) continue;
+      if (/^\s*(?:BREAK|RETURN)(?:\s|;|$)/i.test(line.text) && reachesVisibleUi(section.label)) result.add(currentConditionId);
       for (const target of gotoTargetsOnLine(line.text, engine)) {
         if (reachesVisibleUi(target)) result.add(currentConditionId);
       }
@@ -1699,7 +1762,7 @@ function attachAddButtonActionPreviews(
   // Capture page-bearing labels before this function creates any synthetic
   // ADDBUTTON-only scene. Otherwise a dormant /@ business handler would make
   // itself look like an existing surface merely by containing ADDBUTTON.
-  const pageLabels = new Set(scenes.map(scene => normalizeLabel(scene.sourceLabel)));
+  const pageLabels = new Set(scenes.filter(scene => !scene.inactiveInRun).map(scene => normalizeLabel(scene.sourceLabel)));
   const surfaceInvocations = collectAddButtonActionInvocations(sections, engine, conditionAliases)
     .filter(invocation => {
       if (!conditionStates) return true;
@@ -1728,7 +1791,7 @@ function attachAddButtonActionPreviews(
   const invocations = relevantSurfaceInvocations
     .filter(invocation => {
       if (conditionStates && invocation.conditionGroupId && invocation.branch) {
-        const satisfied = conditionStates.get(invocation.conditionGroupId) === true;
+        const satisfied = conditionStates.get(invocation.conditionGroupId) !== false;
         if (invocation.branch === 'act' ? !satisfied : satisfied) return false;
       }
       if (!conditionStates) return true;
@@ -1798,7 +1861,7 @@ function attachAddButtonActionPreviews(
     if (!entries?.length) continue;
     const elements = entries.map(entry => entry.element);
     const variables = uniqueVariables(entries.flatMap(entry => entry.variables));
-    const matchingScenes = scenes.filter(scene => normalizeLabel(scene.sourceLabel) === key);
+    const matchingScenes = scenes.filter(scene => !scene.inactiveInRun && normalizeLabel(scene.sourceLabel) === key);
     if (matchingScenes.length === 0) {
       scenes.push({
         id: `${key}:action-addbutton-static`,
@@ -2018,21 +2081,6 @@ interface ActUiActionInvocation {
   commandEnd: number;
 }
 
-const ACT_UI_COMMANDS = new Map<string, DialogActUiCommand>([
-  ['MESSAGEBOX', 'messagebox'],
-  ['SHOWPROGRESSBARDLG', 'show-progress-bar'],
-  ['PLAYWINDOWEFFECT', 'play-window-effect'],
-  ['SENDMOVEHINTMSG', 'send-move-hint'],
-  ['OPENUPGRADEDLG', 'open-upgrade-dialog'],
-  ['OPENCLIENTDLG', 'open-client-dialog'],
-]);
-
-const GOM_ACT_UI_COMMANDS = new Map<string, DialogActUiCommand>([
-  ['ADDCLIENTCONTROL', 'add-client-control'],
-  ['SETNPCOPTIONS', 'set-npc-options'],
-  ['UPDATENPCCOMPONENTS', 'update-npc-components'],
-]);
-
 interface ActUiPreviewCollection {
   entries: Array<{
     preview: DialogActUiPreview;
@@ -2070,10 +2118,8 @@ function collectActUiPreviews(
         actionBranch = directive === 'ACT' ? 'act' : directive === 'ELSEACT' ? 'elseact' : undefined;
       }
       if (!actionContext) continue;
-      const invocation = findScriptCommandInvocations(line.text, typedName => (
-        ACT_UI_COMMANDS.get(typedName.toUpperCase())
-        ?? (engine === 'GOM' ? GOM_ACT_UI_COMMANDS.get(typedName.toUpperCase()) : undefined)
-      )).find(candidate => candidate.form === 'line');
+      const invocation = findScriptCommandInvocations(line.text, typedName => previewUiAction(typedName, engine))
+        .find(candidate => candidate.form === 'line');
       if (!invocation) continue;
       invocations.push({
         sourceLabel: section.label,
@@ -2096,7 +2142,7 @@ function collectActUiPreviews(
         .get(normalizeLabel(invocation.sourceLabel))
         ?.lines.get(invocation.line.lineNumber);
       const evaluatedInvocation = resolution
-        ? actUiEvaluatedInvocation(invocation, resolution)
+        ? actUiEvaluatedInvocation(invocation, resolution, engine)
         : invocation;
       const lineVariables = resolution?.variables || [];
       const preview = parseActUiPreview(source, invocation, engine, index, {
@@ -2126,11 +2172,10 @@ interface ActUiDisplayEvaluation {
 
 function actUiEvaluatedInvocation(
   sourceInvocation: ActUiActionInvocation,
-  resolution: DialogResolvedLine
+  resolution: DialogResolvedLine,
+  engine: EngineId
 ): ActUiActionInvocation {
-  const parsed = findScriptCommandInvocations(resolution.text, typedName => (
-    ACT_UI_COMMANDS.get(typedName.toUpperCase())
-  )).find(candidate => (
+  const parsed = findScriptCommandInvocations(resolution.text, typedName => previewUiAction(typedName, engine)).find(candidate => (
     candidate.form === 'line' && candidate.command === sourceInvocation.command
   ));
   if (!parsed) return sourceInvocation;
@@ -3459,7 +3504,8 @@ function parseSectionScenes(
   schemasByToken: Map<string, DialogStatementSchema[]>,
   conditionAliases: ReadonlyMap<string, string>,
   sourceDocument: DialogSourceDocument,
-  variableResolution?: DialogLabelVariableResolution
+  variableResolution?: DialogLabelVariableResolution,
+  runMode = false
 ): DialogScene[] {
   if (variableResolution?.sayTrace?.length) {
     const trace = variableResolution.sayTrace;
@@ -3535,7 +3581,7 @@ function parseSectionScenes(
       }
       const isAffected = (element: DialogElement): boolean => references(element).some(id => affected.has(id));
       const fallback = parseSectionScenes(source, sourceLines, section, engine, offsets, schemasByToken,
-        conditionAliases, sourceDocument, { ...variableResolution, sayTrace: undefined });
+        conditionAliases, sourceDocument, { ...variableResolution, sayTrace: undefined }, runMode);
       const retained = [...new Map(fallback.flatMap(scene => scene.elements).filter(isAffected)
         .map(element => [element.id, element])).values()];
       const warning = `循环中容器 ID ${[...duplicateIds].join(', ')} 重复；跨次覆盖/追加规则未确认，仅相关容器保留源行快照，其他输出仍按执行顺序展示`;
@@ -3572,6 +3618,8 @@ function parseSectionScenes(
       elements: composedElements, unsupportedStatements: [...unsupported], warnings: [...warnings], resolvedVariables: [...variables.values()] }];
   }
   const result: DialogScene[] = [];
+  const activeSayLines = runMode && variableResolution?.activeSayLines
+    ? new Set(variableResolution.activeSayLines) : undefined;
   let conditions: string[] = [];
   let conditionOperators: DialogConditionOperator[] = [];
   let requiredCount: number | undefined;
@@ -3632,6 +3680,8 @@ function parseSectionScenes(
         continue;
       }
       const blockLines = section.lines.slice(index + 1, blockEndIndex);
+      const inactiveInRun = !!activeSayLines && !activeSayLines.has(line.lineNumber)
+        && !blockLines.some(item => activeSayLines.has(item.lineNumber));
       const background = findBackgroundBefore(
         section.lines,
         index,
@@ -3668,6 +3718,7 @@ function parseSectionScenes(
         title: `${section.label} · ${conditionSummary || `场景 ${sceneNumber + 1}`}`,
         sourceLabel: section.label,
         marker,
+        inactiveInRun: inactiveInRun || undefined,
         conditions: [...conditions],
         conditionOperators: [...conditionOperators],
         ...(effectiveRequiredCount !== undefined ? {requiredCount: effectiveRequiredCount} : {}),
@@ -3683,7 +3734,7 @@ function parseSectionScenes(
         warnings: sceneWarnings,
         resolvedVariables: [...sceneVariables.values()],
       });
-      if (isDefaultOutput) {
+      if (isDefaultOutput && !inactiveInRun) {
         defaultElements.push(...parsed.elements);
         parsed.unsupported.forEach(value => defaultUnsupported.add(value));
         parsed.warnings.forEach(value => defaultWarnings.add(value));
@@ -3776,7 +3827,7 @@ function isStaticDisplaySurfaceLine(
   engine: EngineId
 ): boolean {
   const text = source.trim();
-  if (!text || text.startsWith(';') || text.startsWith('//')) return false;
+  if (!text || text.startsWith(';') || text.startsWith('//') || /^[{}]\s*(?:(?:;|\/\/).*)?$/.test(text)) return false;
   if (!isBareBusinessCommand(text, engine)) return true;
   return findScriptCommandInvocations(text, typedName => (
     schemasByToken.has(typedName.toUpperCase()) ? typedName : undefined
@@ -4143,7 +4194,7 @@ function parseVisualElements(
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const firstLineIndex = lineIndex;
-    const coalesced = coalesceMultilineMTextLine(source, lines, lineIndex);
+    const coalesced = coalesceMultilineTextLine(source, lines, lineIndex, schemasByToken);
     const line = coalesced?.line ?? lines[lineIndex];
     const lastLineIndex = coalesced?.lastLineIndex ?? lineIndex;
     for (let coveredIndex = lineIndex; coveredIndex <= lastLineIndex; coveredIndex++) {
@@ -4229,7 +4280,7 @@ function resolveCoalescedMarkupLine(
       foundResolution = true;
       parts.push(resolution.text);
       for (const variable of resolution.variables) {
-        const key = variable.name.trim().toUpperCase();
+        const key = normalizeScriptVariableName(variable.name);
         const previous = variables.get(key);
         // A single unresolved occurrence keeps the combined text field in the
         // runtime-placeholder state even if another physical row proved the
@@ -4259,29 +4310,44 @@ function resolveCoalescedMarkupLine(
   return foundResolution ? { text: parts.join(''), variables: [...variables.values()] } : undefined;
 }
 
-function coalesceMultilineMTextLine(
+function coalesceMultilineTextLine(
   source: string,
   lines: readonly ScriptLine[],
-  lineIndex: number
+  lineIndex: number,
+  schemasByToken: ReadonlyMap<string, DialogStatementSchema[]>
 ): CoalescedMarkupLine | undefined {
   const firstLine = lines[lineIndex];
   if (!firstLine.text.trim() || /^\s*;/.test(firstLine.text)) return undefined;
-  const match = /<MText(?=\s*:)/i.exec(firstLine.text);
+  const match = /<MText(?=\s*:)|<&?TEXT(?=:[^\r\n]*\|)/i.exec(firstLine.text);
   if (!match) return undefined;
+  const legacyTooltip = !/^<MText/i.test(match[0]);
+  if (legacyTooltip && !schemasByToken.get(match[0].toUpperCase())?.some(schema =>
+    schema.engine === 'GOM' || schema.engine === 'GEE')) return undefined;
   const markupStart = firstLine.start + match.index;
   if (findMarkupEnd(source, markupStart, firstLine.end) > markupStart) return undefined;
 
-  // MText is the only documented dialog control whose official GOM/GEE sample
-  // intentionally spans physical script lines. Bound the scan so a missing '>'
-  // cannot consume a following script block or another UI statement.
+  // MText and legacy TEXT hint continuations retain the original physical
+  // source offsets. Never borrow a terminator from another statement.
   const maximumLastLine = Math.min(lines.length - 1, lineIndex + 63);
   for (let candidateIndex = lineIndex + 1; candidateIndex <= maximumLastLine; candidateIndex++) {
     const candidate = lines[candidateIndex];
     const trimmed = candidate.text.trim();
-    if (/^(?:;|\[@|#[A-Za-z_])/.test(trimmed)) return undefined;
+    const previous = lines[candidateIndex - 1];
+    if (candidate.start < previous.end || candidate.end - markupStart > 64 * 1024) return undefined;
+    if (candidate.lineNumber !== previous.lineNumber + 1 &&
+      source.slice(previous.end, candidate.start).split(/\r\n?|\n/).some(line => !/^\s*(?:;[^<>]*)?$/.test(line))) return undefined;
+    if (/^(?:\[@|#[A-Za-z_])/.test(trimmed)) return undefined;
+    if (trimmed.startsWith(';')) {
+      if (legacyTooltip && !/[<>]/.test(trimmed)) continue;
+      return undefined;
+    }
     if (/^<&?[A-Za-z_][A-Za-z0-9_.]*\s*[:|>]/.test(trimmed)) return undefined;
-    if (candidate.end - markupStart > 64 * 1024) return undefined;
-    if (findMarkupEnd(source, markupStart, candidate.end) <= markupStart) continue;
+    const end = findMarkupEnd(source, markupStart, candidate.end);
+    if (end <= markupStart) continue;
+    if (legacyTooltip) {
+      const raw = source.slice(markupStart + match[0].length, end);
+      if (/<(?!\$)/.test(raw) || !/:[+-]?\d+:[+-]?\d+(?:\{[^<>\r\n]*\})?>$/.test(raw)) return undefined;
+    }
     return {
       line: {
         text: source.slice(firstLine.start, candidate.end),
@@ -4329,28 +4395,67 @@ function parseResolvedMarkupLine(
     schemasByToken
   );
   const used = new Set<number>();
+  const keyOf = (element: DialogElement) => element.statementId + '\n' + element.token.toUpperCase();
+  const byType = new Map<string, number[]>();
+  const indirect = new Set<string>();
+  for (const [i, candidate] of candidates.entries()) {
+    const key = keyOf(candidate);
+    const peers = byType.get(key) || [];
+    peers.push(i);
+    byType.set(key, peers);
+    if (candidate.lineNumber !== originalLine.lineNumber + 1) indirect.add(key);
+  }
+  const coordinateKey = (element: DialogElement) => [keyOf(element),element.x?.sourceValue,element.y?.sourceValue].join('\n');
+  const instanceCounts = new Map<string, number>();
+  for (const element of parsed.elements) {
+    const key = coordinateKey(element);
+    instanceCounts.set(key,(instanceCounts.get(key) || 0) + 1);
+  }
   parsed.elements = parsed.elements.map((element, index) => {
-    const candidateIndex = candidates.findIndex((candidate, sourceIndex) => (
-      !used.has(sourceIndex)
-      && candidate.statementId === element.statementId
-      && candidate.token.toUpperCase() === element.token.toUpperCase()
-    ));
+    // An INC may reference an earlier value of a MOV template which was
+    // overwritten by the time SAY executes. Source reference order then no
+    // longer follows display order. Never bind the first matching token.
+    const key = keyOf(element);
+    const peers = byType.get(key) || [];
+    const matches = peers.filter(i => {
+      const candidate = candidates[i];
+      return (!candidate.x || candidate.x.sourceValue === element.x?.sourceValue)
+        && (!candidate.y || candidate.y.sourceValue === element.y?.sourceValue);
+    });
+    const ambiguous = indirect.has(key) && (matches.length !== 1 || instanceCounts.get(coordinateKey(element)) !== 1);
+    const candidateIndex = (ambiguous ? matches.find(i => candidates[i].raw === element.raw && !used.has(i))
+      : matches.find(i => !used.has(i))) ?? -1;
     if (candidateIndex >= 0) {
       used.add(candidateIndex);
       const sourceElement = candidates[candidateIndex];
-      return bindResolvedPreviewToSource(
+      const result = bindResolvedPreviewToSource(
         element,
         sourceElement,
         sourceElement.lineNumber === originalLine.lineNumber + 1,
         variables,
         schemasByToken.get(element.token.toUpperCase())?.[0]?.engine || 'GOM'
       );
+      if (ambiguous) {
+        result.editable = false;
+        appendElementWarning(result, '多个生成控件共享位置或源码模板，坐标只读');
+      }
+      return result;
     }
+    // A display substitute, including zero, cannot pick a database item or
+    // animation frame when its originating template cannot be established.
+    const unproved = variables.some(variable => variable.localPreview || variable.status !== 'resolved');
+    const unknownItem = unproved && element.itemPreview?.mode === 'database-index';
     return {
       ...element,
       id: `${originalLine.start}:VARIABLE:${index}:${element.statementId}`,
       lineNumber: originalLine.lineNumber + 1,
       sourceRange: span(source, originalLine.start, originalLine.end),
+      x: undefined, y: undefined,
+      ...(unproved ? { assetRef: undefined, assetLayers: undefined, assetStateDiagnostics: undefined } : {}),
+      ...(unknownItem ? { text: '动态物品 IDX', itemPreview: {
+        ...element.itemPreview!, itemIndex: undefined, label: '动态物品 IDX', dynamic: true,
+        dynamicFields: [...new Set<DialogItemPreviewField>([...(element.itemPreview?.dynamicFields || []),'itemid'])],
+      } } : {}),
       editable: false,
       warning: '脚本变量界面无法唯一定位坐标源码，当前仅作预览',
     };
@@ -4826,18 +4931,31 @@ function bindSourceSensitiveControlPreview(
     const databaseItemIndex = staticallyResolvedDatabaseItemIndex(
       sourceElement,
       preview,
-      variables
+      variables,
+      engine
     );
+    // Collection panels often choose the gray state from a simulated player
+    // flag. This switch changes tint only, never IDX, image source or effect.
+    const grayExpression = (engine === 'GOM' || engine === 'GEE')
+      && /^item-show(?:-relative-compat)?$/.test(sourceElement.statementId)
+      ? sourceParameterValue(sourceElement, engine === 'GOM' ? 6 : 7) : undefined;
+    const grayName = grayExpression && directRuntimeVariableName(grayExpression);
+    const grayVariable = grayName && variables.find(variable =>
+      normalizeScriptVariableName(variable.name) === normalizeScriptVariableName(grayName));
+    const gray = grayVariable && grayVariable.status === 'resolved' && grayVariable.sourceLabel !== '本地预览默认值'
+      && /^[01]$/.test(grayVariable.value) && preview.itemPreview?.gray === (grayVariable.value === '1')
+      ? preview.itemPreview.gray : undefined;
     const sourceDynamicFields = (sourceElement.itemPreview.dynamicFields || []).filter(field => (
-      field !== 'itemid' || databaseItemIndex === undefined
+      (field !== 'itemid' || databaseItemIndex === undefined) && (field !== 'grey' || gray === undefined)
     ));
     const sourceSensitiveFields = [
       ...sourceDynamicFields,
       ...(sourceElement.itemPreview.invalidFields || []),
     ];
-    if (sourceSensitiveFields.length > 0 || databaseItemIndex !== undefined) {
+    if (sourceSensitiveFields.length > 0 || databaseItemIndex !== undefined || gray !== undefined) {
       const itemPreview: DialogItemPreview = {
         ...sourceElement.itemPreview,
+        ...(gray !== undefined ? { gray } : {}),
         ...(databaseItemIndex !== undefined ? {
           itemIndex: databaseItemIndex,
           label: `物品 IDX ${databaseItemIndex}`,
@@ -4849,7 +4967,7 @@ function bindSourceSensitiveControlPreview(
         itemPreview.dynamic = true;
         itemPreview.dynamicFields = [...sourceDynamicFields];
       }
-      const warning = databaseItemIndex === undefined
+      const warning = databaseItemIndex === undefined && gray === undefined
         ? mergeWarningClauses(bound.warning, sourceElement.warning)
         : mergeWarningClauses(
           withoutItemShowDynamicWarning(bound.warning),
@@ -4864,6 +4982,8 @@ function bindSourceSensitiveControlPreview(
         assetRef: sourceElement.assetRef,
         assetLayers: sourceElement.assetLayers,
         itemPreview,
+        text: databaseItemIndex !== undefined && bound.text === sourceElement.itemPreview.label
+          ? itemPreview.label : bound.text,
         width: sourceElement.width,
         height: sourceElement.height,
         sizePreview: sourceElement.sizePreview,
@@ -4995,7 +5115,7 @@ function bindSourceSensitiveControlPreview(
     if ((engine === 'GOM' || engine === 'GEE') && /^<&?ProgressBar:/i.test(sourceElement.raw)) {
       const fields = ['minimum', 'maximum', 'value'] as const;
       const expressions = Object.fromEntries(fields.map((field, index) => [field,
-        sourceElement.parameters?.find(parameter => parameter.index === index + 10)?.value || '',
+        sourceParameterValue(sourceElement, index + 10) || '',
       ])) as Record<typeof fields[number], string>;
       let unsafe = false, reads = 0, explicitInput = false;
       const numbers = fields.map(field => {
@@ -5357,41 +5477,61 @@ function bindSourceSensitiveControlPreview(
   }
   if (sourceContainsRuntimeExpression && /^<&?IMG:/i.test(sourceElement.raw)
     && preview.assetRef && !preview.itemPreview && !preview.assetLayers) {
-    const slots = (sourceElement.parameters || []).filter(parameter => parameter.index === 1 || parameter.index === 2);
-    const expressions = slots.filter(parameter => parameter.value.includes('<$'));
-    const proved = expressions.length > 0 && expressions.every(parameter => (
-      staticallyResolvedDirectUnsignedInteger(parameter.value, variables) !== undefined
+    const slots = [1, 2].map(index => sourceParameterValue(sourceElement, index) || '');
+    const expressions = slots.filter(expression => expression.includes('<$'));
+    const proved = expressions.length > 0 && expressions.every(expression => (
+      staticallyResolvedDirectUnsignedInteger(expression, variables) !== undefined
     ));
     if (proved) bound = { ...bound, assetRef: { ...preview.assetRef }, previewAssetOrigin: 'resolved-static' };
   }
-  // Legacy PLAYIMG count is independent of resource, timing and actions. Permit
-  // only the same direct, source-proved scalar as IMG; a local preview value or
-  // neutral display fallback cannot request extra animation slots.
-  if ((engine === 'GOM' || engine === 'GEE') && /^<&?PLAYIMG:/i.test(sourceElement.raw)
-    && bound.animationPreview && preview.animationPreview
-    && sourceElement.animationPreview?.dynamicFields?.includes('frame-count')) {
-    const expression = sourceParameterValue(sourceElement, 3) || '';
-    const count = staticallyResolvedDirectUnsignedInteger(expression, variables);
-    if (count !== undefined && count > 0 && preview.animationPreview.frameCount === count
-      && !preview.animationPreview.invalidFields?.includes('frame-count')) {
-      const animationPreview = { ...bound.animationPreview, frameCount: count };
-      const dynamicFields = (animationPreview.dynamicFields || []).filter(field => field !== 'frame-count');
-      delete animationPreview.dynamicFields;
-      if (dynamicFields.length > 0) animationPreview.dynamicFields = dynamicFields;
-      if (dynamicFields.length === 0 && !animationPreview.invalidFields?.length) {
-        delete animationPreview.staticFirstFrameOnly;
-      }
-      bound = {
-        ...bound,
-        animationPreview,
-        ...(bound.assetRef ? { assetRef: { ...bound.assetRef, frameCount: count } } : {}),
-      };
+  // For legacy animations prove each field independently. In particular an
+  // accepted resource/start pair must not authorize an unproved frame count.
+  if ((engine === 'GOM' || engine === 'GEE') && /^<&?PLAYIMG(?:EX)?:/i.test(sourceElement.raw)
+    && bound.animationPreview && preview.animationPreview && sourceElement.animationPreview?.dynamicFields?.length) {
+    const animationPreview = { ...bound.animationPreview };
+    const evaluated = preview.animationPreview;
+    const pending = new Set(animationPreview.dynamicFields);
+    const prove = (field: DialogAnimationField, index: number, value: number | undefined) => {
+      if (value === undefined || evaluated.invalidFields?.includes(field) || evaluated.dynamicFields?.includes(field)) return false;
+      const expression = sourceParameterValue(sourceElement, index)?.trim() || '';
+      if (!pending.has(field)) return /^\d+$/.test(expression) && Number(expression) === value;
+      if (staticallyResolvedDirectUnsignedInteger(expression, variables) !== value) return false;
+      pending.delete(field);
+      return true;
+    };
+    if (pending.has('frame-count') && prove('frame-count', 3, evaluated.frameCount)) {
+      animationPreview.frameCount = evaluated.frameCount;
     }
+    if (pending.has('interval') && prove('interval', 4, evaluated.intervalMs)) {
+      animationPreview.intervalMs = evaluated.intervalMs;
+      animationPreview.previewIntervalMs = evaluated.previewIntervalMs;
+    }
+    let assetRef = bound.assetRef;
+    if ((pending.has('resource') || pending.has('start')) && preview.assetRef) {
+      const {willIndex, imageIndex} = preview.assetRef;
+      const resourceValid = prove('resource', 1, willIndex);
+      const startValid = prove('start', 2, imageIndex);
+      if (resourceValid && startValid) {
+        assetRef = { willIndex, imageIndex };
+        bound = { ...bound, previewAssetOrigin: 'resolved-static' };
+      }
+    }
+    if (assetRef) assetRef = { ...assetRef, frameCount: animationPreview.frameCount };
+    if (pending.has('caption') && evaluated.caption !== undefined
+      && runtimeExpressionStatus(animationCaptionSourceExpression(sourceElement) || '', variables) === 'resolved-static') {
+      pending.delete('caption');
+    }
+    if (pending.size) animationPreview.dynamicFields = [...pending];
+    else delete animationPreview.dynamicFields;
+    if ([...pending, ...(animationPreview.invalidFields || [])].every(field => field === 'caption')) {
+      delete animationPreview.staticFirstFrameOnly;
+    }
+    bound = { ...bound, animationPreview, assetRef };
   }
   if (engine !== '996PC' && /^<(?:&)?IMGEX:/i.test(sourceElement.raw) && bound.assetStateDiagnostics && preview.assetStateDiagnostics) {
     const indexes: Record<string, number> = { normal: 2, hover: 3, pressed: 4 };
     const provedSlot = (index: number): boolean => {
-      const expression = sourceElement.parameters?.find(parameter => parameter.index === index)?.value || '';
+      const expression = sourceParameterValue(sourceElement, index) || '';
       if (!expression.includes('<$')) return true;
       return staticallyResolvedDirectUnsignedInteger(expression, variables) !== undefined;
     };
@@ -5630,7 +5770,7 @@ function bindTypedDisplayValues(
     }
     const quantityExpression = sourceElement.statementId === 'newui-itemshow-996pc'
       ? sourceParameterValue(sourceElement, 'itemcount')
-      : sourceElement.statementId === 'item-show'
+      : sourceElement.statementId === 'item-show' || sourceElement.statementId === 'item-show-relative-compat'
         ? sourceParameterValue(sourceElement, 2)
         : undefined;
     if (quantityExpression && /<\$/i.test(quantityExpression)) {
@@ -6441,6 +6581,7 @@ function parseStatement(
   if (binding.shifted && binding.raw) {
     controlPreview.parameters.unshift({
       index: 1,
+      optionalContainerPrefix: true,
       name: '父子容器',
       value: displayParameterValue(binding.raw.raw),
     });
@@ -6494,7 +6635,7 @@ function parseStatement(
       ? '996PC Img 的 bg 或 show 位置包含动态或无效值，X/Y 语义无法静态确定，当前保持只读'
     : layoutPreview?.sizeDynamic
       ? '996PC 动态百分比尺寸无法静态求值，已使用默认尺寸；坐标仍可编辑'
-    : schema.compatibilityAlias
+    : schema.compatibilityAlias && !schema.absolute
       ? '兼容的不带 & 相对坐标语句，预览已叠加 M2 修正值'
       : undefined;
   const warning = [layoutWarning, controlPreview.warning].filter(Boolean).join('；') || undefined;
@@ -9581,7 +9722,12 @@ function legacyPipeTooltipValue(
   if (!supportsPipeTooltip) return undefined;
   for (const value of values.positional) {
     const pipe = findTopLevelPipe(value.raw);
-    if (pipe >= 0) return value.raw.slice(pipe + 1);
+    if (pipe >= 0) {
+      const hint = value.raw.slice(pipe + 1);
+      return command === 'TEXT' && /[\r\n]/.test(hint)
+        ? hint.split(/\r\n?|\n/).filter(line => !/^\s*;/.test(line)).join('\n').replace(/\n(?=\^)/g, '')
+        : hint;
+    }
   }
   return undefined;
 }
@@ -10285,7 +10431,7 @@ function statementItemPreview(
   switch (schema.id) {
     case 'item-show-relative-compat':
     case 'item-show': {
-      if (schema.id === 'item-show-relative-compat' && schema.engine !== 'GEE') return undefined;
+      if (schema.id === 'item-show-relative-compat' && schema.engine !== 'GEE' && schema.engine !== 'GOM') return undefined;
       const gom = schema.engine === 'GOM';
       const gee = schema.engine === 'GEE';
       const diagnostics: ItemPreviewDiagnostics = { dynamicFields: [], invalidFields: [] };
@@ -12658,14 +12804,11 @@ function runtimeTextValueStatus(
   sourceText: string,
   variables: readonly DialogResolvedVariable[]
 ): NonNullable<DialogTextPreview['textValueStatus']> {
-  if (variables.some(variable => variable.localPreview)) return 'preview-input';
   const names = runtimeVariableNamesInText(sourceText);
-  if (names.length === 0) return 'runtime-placeholder';
-  const statuses = new Map(variables.map(variable => [
-    variable.name.trim().toUpperCase(),
-    variable.status,
-  ]));
-  return names.every(name => statuses.get(name) === 'resolved')
+  if (names.length === 0) return variables.some(variable => variable.localPreview) ? 'preview-input' : 'runtime-placeholder';
+  const statuses = new Map(variables.map(variable => [normalizeScriptVariableName(variable.name), variable]));
+  if (names.some(name => statuses.get(name)?.localPreview)) return 'preview-input';
+  return names.every(name => statuses.get(name)?.status === 'resolved')
     ? 'resolved-static'
     : 'runtime-placeholder';
 }
@@ -12690,11 +12833,11 @@ function resolvedScenarioScalar(
   const dependencies = variable.previewInputNames || [];
   if (dependencies.length === 0) return { safe: false, usesExplicitInput: false };
   const byName = new Map(variables.map(candidate => [
-    candidate.name.trim().toUpperCase(),
+    normalizeScriptVariableName(candidate.name),
     candidate,
   ]));
   const completeInputs = dependencies.every(name => {
-    const candidate = byName.get(name.trim().toUpperCase());
+    const candidate = byName.get(normalizeScriptVariableName(name));
     return candidate?.status === 'resolved' && isExplicitInput(candidate);
   });
   return { safe: completeInputs, usesExplicitInput: completeInputs };
@@ -12706,13 +12849,13 @@ function runtimeVariableNamesInText(value: string): string[] {
   const expression = /(?:[PDMNSIGAUTJZ]\d+|(?:GL|[NSLD])\$[A-Za-z0-9_\u3400-\u9fff]+)/giu;
   let match: RegExpExecArray | null;
   while ((match = expression.exec(value)) !== null) {
-    names.add(match[0].toUpperCase());
+    names.add(normalizeScriptVariableName(match[0]));
   }
   return [...names];
 }
 
 function itemIndexSourceExpression(element: DialogElement): string | undefined {
-  if (element.statementId === 'item-show') return sourceParameterValue(element, 1);
+  if (element.statementId === 'item-show' || element.statementId === 'item-show-relative-compat') return sourceParameterValue(element, 1);
   if (element.statementId === 'newui-itemshow-996pc'
     || element.statementId === 'newui-costitem-996pc') {
     return sourceParameterValue(element, 'itemid');
@@ -12728,7 +12871,7 @@ function itemIndexSourceExpression(element: DialogElement): string | undefined {
 function directRuntimeVariableName(value: string): string | undefined {
   const match = /^(?:<\$STR\(\s*((?:[PDMNSIGAUTJZ]\d+|(?:GL|[NSLD])\$[A-Za-z0-9_\u3400-\u9fff]+))\s*\)>|<\$\s*((?:[PDMNSIGAUTJZ]\d+|(?:GL|[NSLD])\$[A-Za-z0-9_\u3400-\u9fff]+))\s*>)$/iu
     .exec(value.trim());
-  return (match?.[1] || match?.[2])?.toUpperCase();
+  return match?.[1] || match?.[2];
 }
 
 /**
@@ -12741,19 +12884,18 @@ function directRuntimeVariableName(value: string): string | undefined {
 function staticallyResolvedDatabaseItemIndex(
   sourceElement: DialogElement,
   evaluatedElement: DialogElement,
-  variables: readonly DialogResolvedVariable[]
+  variables: readonly DialogResolvedVariable[],
+  engine: EngineId
 ): number | undefined {
   const expression = itemIndexSourceExpression(sourceElement);
   const value = evaluatedElement.itemPreview?.itemIndex;
   const name = expression ? directRuntimeVariableName(expression) : undefined;
   if (!name || !Number.isSafeInteger(value) || value! < 0) return undefined;
-  const byName = new Map(variables.map(variable => [
-    variable.name.trim().toUpperCase(),
-    variable,
-  ]));
-  const variable = byName.get(name);
+  const normalize = engine === 'GOM' ? normalizeScriptVariableName : (key: string) => key.trim().toUpperCase();
+  const variable = variables.find(candidate => normalize(candidate.name) === normalize(name));
   return variable?.status === 'resolved'
     && variable.staticValueSource === 'database-item-index'
+    && Number(variable.value) === value
     ? value
     : undefined;
 }
@@ -12794,16 +12936,7 @@ function runtimeExpressionStatus(
   variables: readonly DialogResolvedVariable[]
 ): DialogTextValueStatus {
   if (!/<\$/i.test(expression)) return 'literal';
-  if (variables.some(variable => variable.localPreview)) return 'preview-input';
-  const names = runtimeVariableNamesInText(expression);
-  if (names.length === 0) return 'runtime-placeholder';
-  const statuses = new Map(variables.map(variable => [
-    variable.name.trim().toUpperCase(),
-    variable.status,
-  ]));
-  return names.every(name => statuses.get(name) === 'resolved')
-    ? 'resolved-static'
-    : 'runtime-placeholder';
+  return runtimeTextValueStatus(expression, variables);
 }
 
 function displayValueSource(
@@ -12845,9 +12978,12 @@ function sourceParameterValue(
   element: DialogElement,
   keyOrIndex: string | number
 ): string | undefined {
+  // Optional #parent~#child bindings are inserted for inspection only. A
+  // declared container slot (such as Layout) already belongs to the schema.
+  const shift = element.parameters?.[0]?.optionalContainerPrefix ? 1 : 0;
   return element.parameters?.find(parameter => (
     typeof keyOrIndex === 'number'
-      ? parameter.index === keyOrIndex
+      ? parameter.index === keyOrIndex + shift
       : parameter.key?.toLowerCase() === keyOrIndex.toLowerCase()
   ))?.value;
 }
@@ -12856,9 +12992,7 @@ function textFieldSourceExpression(
   element: DialogElement,
   field: DialogTextPreviewField
 ): string | undefined {
-  if (field === 'text') return element.text || (element.parameters || []).find(parameter => (
-    parameter.key?.toLowerCase() === 'text' || parameter.index === 1
-  ))?.value;
+  if (field === 'text') return element.text || sourceParameterValue(element, 'text') || sourceParameterValue(element, 1);
 
   const keyByField: Partial<Record<DialogTextPreviewField, string>> = {
     'simplify-number': 'simplenum',
@@ -12912,8 +13046,7 @@ function staticallyResolvedDirectUnsignedInteger(
 ): number | undefined {
   const projection = /^<\$STR\(([^()]+)\)>$/i.exec(expression.trim());
   const name = projection?.[1]?.trim();
-  const variable = name && variables.find(value => value.name === name
-    || (/^[A-Za-z]+\d+$/.test(name) && value.name.toUpperCase() === name.toUpperCase()));
+  const variable = name && variables.find(value => normalizeScriptVariableName(value.name) === normalizeScriptVariableName(name));
   if (!variable || variable.status !== 'resolved' || variable.localPreview
     || !/^\d+$/.test(variable.value)) return undefined;
   const value = Number(variable.value);
@@ -12933,7 +13066,7 @@ function currentSourceSensitiveWarning(
     const dynamicFields = element.animationPreview.dynamicFields || [];
     warning = warning.replace(
       /动画的 [^；]* 包含动态值，静态预览使用安全首帧且不借用变量当前值/g,
-      dynamicFields.length > 0
+      dynamicFields.length > 0 && element.animationPreview.staticFirstFrameOnly
         ? `动画的 ${dynamicFields.join('、')} 包含动态值，静态预览使用安全首帧且不借用变量当前值`
         : ''
     );
@@ -12950,7 +13083,7 @@ function pushUniqueWarning(warnings: string[], message: string): void {
 }
 
 function calculateCanvasSize(
-  scenes: DialogScene[],
+  scenes: readonly (DialogScene | DialogPagePreview)[],
   offsets?: NpcDialogOffsets
 ): { width: number; height: number } {
   let width = 800;

@@ -102,6 +102,16 @@ export function buildDialogStatementCatalog(
   const tokens = new Set(schemas.map(schema => schema.token.toUpperCase()));
   const aliases: DialogStatementSchema[] = [];
   for (const schema of schemas) {
+    // Existing GOM scripts also position ITEMBOX and Looks absolutely.
+    // Preserve the item decoder's schema ID, only change the origin.
+    if (engine === 'GOM' && (schema.id === 'item-box' || schema.id === 'looks-preview')
+      && /^<(?:ITEMBOX|LOOKS)$/i.test(schema.token)) {
+      const token = '<&' + schema.token.slice(1);
+      if (!tokens.has(token.toUpperCase())) {
+        tokens.add(token.toUpperCase());
+        aliases.push({ ...schema, token, absolute: true, compatibilityAlias: true });
+      }
+    }
     if (!schema.token.startsWith('<&')) continue;
     const token = `<${schema.token.slice(2)}`;
     if (tokens.has(token.toUpperCase())) continue;

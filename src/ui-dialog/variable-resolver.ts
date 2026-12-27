@@ -1,11 +1,14 @@
 import { NestedVariableAnalysisOptions } from '../utils/nested-variable-analysis';
+import type { ScriptPreviewDataOptions } from '../utils/script-data-resolver';
 import { normalizeScriptVariableName } from '../utils/variable-statistics';
 import { EngineId } from '../types';
 import { isClientTextFlowMarkup } from './client-text-preview';
 import { popupCallbackLabel, popupInputAt, popupInputValueAccepted } from './preview-popup-input';
 import * as iconv from 'iconv-lite';
-import { DialogPreviewInput, DialogPreviewValues, discoverPreviewInputs, evaluatePreviewCondition, previewFlagNames, resolvePreviewExpression, protectPreviewText, restorePreviewText, validPreviewValue, applyPreviewInputValue, normalizePreviewEquipmentValues, effectivePreviewConditionThreshold, PreviewFunctionResolver } from './preview-inputs';
+import { DialogPreviewInput, DialogPreviewValues, discoverPreviewInputs, evaluatePreviewCondition, previewFlagNames, resolvePreviewExpression, protectPreviewText, restorePreviewText, validPreviewValue, applyPreviewInputValue, normalizePreviewEquipmentValues, effectivePreviewConditionThreshold, PreviewFunctionResolver, previewEquipmentAlternative } from './preview-inputs';
 import { previewVariableContract } from './preview-variable-contracts';
+import { previewJsonValue, previewMod, previewTextLength } from './preview-scalars';
+import { previewUiAction } from './preview-ui-actions';
 import { applyPreviewCollectionCommand, protectPreviewCollectionValue, resolvePreviewCollectionDisplayExpression } from './preview-collections';
 import { applyPreviewExcelCommand } from './preview-excel';
 import { clearVariableRange, isRuntimeFamilyMember, runtimePreviewOutputIndexes, runtimePreviewOutputFamilyIndexes, runtimePreviewImplicitOutputs } from './preview-command-outputs';
@@ -21,19 +24,18 @@ const MAX_EXECUTION_STEPS = 100000;
 const MAX_INACTIVE_SCAN_STEPS = 20000;
 const MAX_TEMPLATE_PASSES = 12;
 const ACT_UI_SURFACE_COMMANDS = new Set([
-  'MESSAGEBOX',
-  'SHOWPROGRESSBARDLG',
-  'PLAYWINDOWEFFECT',
-  'SENDMOVEHINTMSG',
-  'OPENUPGRADEDLG',
-  'OPENCLIENTDLG',
   'ADDBUTTON',
   'ADDBUTTONEX',
   'DELBUTTON',
   'ADDDLG',
 ]);
 
+function isUiAction(name: string, engine: EngineId): boolean {
+  return ACT_UI_SURFACE_COMMANDS.has(name) || previewUiAction(name, engine) !== undefined;
+}
+
 interface PreviewContext {
+  random: { sample: number; used: boolean; lists: Map<string, readonly string[] | undefined> };
   engine: EngineId;
   inputs: Map<string, DialogPreviewInput>;
   values: DialogPreviewValues;
@@ -41,6 +43,7 @@ interface PreviewContext {
   csvAliases: Map<string, Set<string>>;
   /** Snapshot loaded by each executed CSVOPENCACHE, keyed by source spelling. */
   csvTables: Map<string, { rows: readonly (readonly string[])[]; complete: boolean } | undefined>;
+  csvCoordinates: PreviewContext['csvTables'];
   resolvePreviewCsvData?: (request: { path: string; format: 'csv' }) =>
     { rows: readonly (readonly string[])[]; complete: boolean } | undefined;
   declaredAliases?: Map<string, string>;
@@ -154,7 +157,7 @@ interface ScriptFunction {
   lines: ScriptLine[];
 }
 
-interface RuntimeValue {
+type RuntimeValue = Readonly<{
   localPreview?: boolean;
   previewInputNames?: string[];
   value: string;
@@ -163,11 +166,16 @@ interface RuntimeValue {
   staticValueSource?: 'database-item-index';
   /** Exact literal MOV payload; control selection does not turn it into user text. */
   sourceLiteral?: boolean;
+  /** One protected line from the bounded local sample. Only a direct name
+   * -> unique database IDX lookup can promote this to an item reference. */
+  sampledItemName?: boolean;
+  /** Exact row or field, selected from a bounded local configuration file. */
+  configField?: boolean;
   sourceLabel?: string;
   sourceLine?: number;
   sourceReferences?: DialogVariableSourceReference[];
   dependencies?: DialogResolvedVariable[];
-}
+}>;
 
 interface TemplateResult {
   value: string;
@@ -207,6 +215,7 @@ export interface DialogResolvedLine {
 }
 
 export interface DialogLabelVariableResolution {
+  activeSayLines?: readonly number[];
   lines: ReadonlyMap<number, DialogResolvedLine>;
   sayTrace?: readonly DialogSayTraceLine[];
   sayEvents?: readonly DialogSayTraceLine[];
@@ -225,6 +234,7 @@ export interface DialogSayTraceLine {
 }
 
 export interface DialogVariableResolution {
+  hasRandomSamples?: boolean;
   executionTrace?: readonly DialogSayTraceLine[];
   previewPath?: DialogPreviewCall[];
   previewInputs?: DialogPreviewInput[];
@@ -258,6 +268,9 @@ export interface DialogPreviewCall {
 }
 
 export interface ResolveDialogVariablesOptions {
+  previewSample?: number;
+  /** Reuse the selected invocation trace. Layout mode may explore linked pages. */
+  activeExecutionOnly?: boolean;
   previewPath?: readonly DialogPreviewCall[];
   previewCall?: DialogPreviewCall;
   activeSayLines?: Set<number>;
@@ -269,7 +282,7 @@ export interface ResolveDialogVariablesOptions {
   targetLabels: readonly string[];
   engine: EngineId;
   conditionStates?: Readonly<Record<string, boolean>>;
-  dataOptions?: NestedVariableAnalysisOptions;
+  dataOptions?: ScriptPreviewDataOptions;
 }
 
 export function resolveDialogVariables(
@@ -295,7 +308,9 @@ export function resolveDialogVariables(
   if (options.previewValues !== undefined) {
     options = { ...options, previewValues: normalizePreviewEquipmentValues(options.previewValues, options.engine) };
   }
-  let initialValues = { ...(options.dataOptions?.resolvePreviewGlobalValues?.() || {}),
+  const mapValues = options.engine === 'GOM' && options.previewValues !== undefined && /<\$(?:MAP|MAPTITLE|MAPNAME)>/i.test(text)
+    ? options.dataOptions?.resolvePreviewMapValues?.() : undefined;
+  let initialValues = { ...(options.dataOptions?.resolvePreviewGlobalValues?.() || {}), ...mapValues,
     ...(options.previewValues || {}) };
   const inputs = new Map(discoverPreviewInputs(
     functions.filter(section => options.targetLabels.some(label => normalizeLabel(label) === normalizeLabel(section.label)))
@@ -319,19 +334,25 @@ export function resolveDialogVariables(
   let executedLabels: readonly string[] | undefined;
   let activeSurfaceActionLines: readonly number[] | undefined;
   const targets = [...new Set(options.targetLabels.map(normalizeLabel))];
+  const singleRun = options.activeExecutionOnly && options.previewValues !== undefined
+    && (!options.previewCall || options.previewPath !== undefined);
+  const random: PreviewContext['random'] = { sample: Number.isSafeInteger(options.previewSample) && options.previewSample! >= 0
+    ? options.previewSample! >>> 0 : 0, used: false, lists: new Map() };
   // Shared across target exploration and every call frame. A small acyclic
   // graph with two calls per level otherwise expands exponentially.
   const executionBudget = { steps: 0, exhausted: false, inactiveSteps: 0 };
-  for (const targetName of targets) {
+  for (const targetName of singleRun ? [normalizeLabel(root.label)] : targets) {
     const target = byName.get(targetName);
     if (!target) continue;
     let environment = new Map<string, RuntimeValue>();
     if (options.previewValues !== undefined) previewContexts.set(environment, {
+      random,
       engine: options.engine,
       inputs,
       values: initialValues,
       csvAliases: new Map(),
       csvTables: new Map(),
+      csvCoordinates: new Map(),
       resolvePreviewCsvData: (options.dataOptions as (NestedVariableAnalysisOptions & {
         resolvePreviewCsvData?: PreviewContext['resolvePreviewCsvData'];
       }) | undefined)?.resolvePreviewCsvData,
@@ -470,34 +491,48 @@ export function resolveDialogVariables(
         []
       );
     }
-    const snapshots = snapshotsByLabel.get(targetName) || new Map();
-    const execution: LabelExecution = { snapshots, finalValues: environment };
-    const resolvedTarget = resolveTargetLines(target, execution);
-    const trace = executionOptions.sayTraces.get(targetName);
-    resolvedTarget.sayEvents = trace;
-    if (trace?.some((event, index) => event.inLoop || trace.findIndex(peer => peer.lineNumber === event.lineNumber) !== index)) resolvedTarget.sayTrace = trace;
-    if (options.previewValues !== undefined && options.engine === 'GOM') {
-      let depth = 0;
-      const inactiveLoopSayLines = new Set<number>();
-      target.lines.forEach((line, index) => {
-        const command = parseCommand(stripPreviewCommandComment(line.text.trim()));
-        if (command?.name === 'WHILE') depth++;
-        if (command?.name === 'ENDWHILE') depth = Math.max(0, depth - 1);
-        if (depth && ['SAY', 'ELSESAY'].includes(directiveName(line.text, options.engine) || '')) {
-          const body: ScriptLine[] = [];
-          for (let cursor = index + 1; cursor < target.lines.length && !directiveName(target.lines[cursor].text, options.engine); cursor++) body.push(target.lines[cursor]);
-          if (!body.some(item => executionOptions.activeSayLines.has(item.lineNumber))) inactiveLoopSayLines.add(line.lineNumber);
-          else if (!resolvedTarget.sayTrace) warnings.push('循环内显示未取得完整输出事件，保留源行快照');
-        }
-      });
-      resolvedTarget.inactiveLoopSayLines = inactiveLoopSayLines;
+    // In run mode every actually visited label already has exact snapshots.
+    // Replaying root once per linked action would also run unclicked helpers.
+    for (const name of singleRun ? targets : [targetName]) {
+      const section = byName.get(name);
+      if (!section || (singleRun && !executionOptions.executedLabels.has(name))) continue;
+      const snapshots = snapshotsByLabel.get(name) || new Map();
+      const resolvedTarget = resolveTargetLines(section, { snapshots, finalValues: environment });
+      if (options.previewValues !== undefined) {
+        resolvedTarget.activeSayLines = section.lines.filter(line => executionOptions.activeSayLines.has(line.lineNumber))
+          .map(line => line.lineNumber);
+      }
+      const trace = executionOptions.sayTraces.get(name);
+      resolvedTarget.sayEvents = trace;
+      const seen = new Set<number>();
+      if (trace?.some(event => {
+        if (event.inLoop || seen.has(event.lineNumber)) return true;
+        seen.add(event.lineNumber);
+        return false;
+      })) resolvedTarget.sayTrace = trace;
+      if (options.previewValues !== undefined && options.engine === 'GOM') {
+        let depth = 0;
+        const inactiveLoopSayLines = new Set<number>();
+        section.lines.forEach((line, index) => {
+          const command = parseCommand(stripPreviewCommandComment(line.text.trim()));
+          if (command?.name === 'WHILE') depth++;
+          if (command?.name === 'ENDWHILE') depth = Math.max(0, depth - 1);
+          if (depth && ['SAY', 'ELSESAY'].includes(directiveName(line.text, options.engine) || '')) {
+            const body: ScriptLine[] = [];
+            for (let cursor = index + 1; cursor < section.lines.length && !directiveName(section.lines[cursor].text, options.engine); cursor++) body.push(section.lines[cursor]);
+            if (!body.some(item => executionOptions.activeSayLines.has(item.lineNumber))) inactiveLoopSayLines.add(line.lineNumber);
+            else if (!resolvedTarget.sayTrace) warnings.push('循环内显示未取得完整输出事件，保留源行快照');
+          }
+        });
+        resolvedTarget.inactiveLoopSayLines = inactiveLoopSayLines;
+      }
+      result.set(name, resolvedTarget);
     }
-    result.set(targetName, resolvedTarget);
     for (const [id, state] of Object.entries(evaluatedConditions)) {
       if (!Object.prototype.hasOwnProperty.call(conditionStates, id)) conditionStates[id] = state;
     }
   }
-  return { byLabel: result, executionTrace, warnings: [...new Set(warnings)], conditionStates,
+  return { byLabel: result, executionTrace, warnings: [...new Set(warnings)], conditionStates, hasRandomSamples: random.used || undefined,
     conditionVariables: new Map([...conditionVariables].map(([id, values]) => [id, [...values.values()]])), previewPath: appliedPath,
     surfaceControlVariables: new Map([...surfaceControlVariables].map(([sourceLabel, values]) => (
       [sourceLabel, [...values.values()]]
@@ -608,6 +643,8 @@ function executeFunction(
   let conditionCount = 0;
   let actionEnabled = false;
   let actionBranch = false;
+  let breakSay: 'SAY' | 'ELSESAY' | undefined;
+  let collectingBreakSay = false;
   let sayEnabled = false;
   let conditionResult: boolean | undefined = true;
   let conditionOperator = 'AND';
@@ -644,17 +681,31 @@ function executeFunction(
   for (let index = 1; index < section.lines.length; index++) {
     if (++options.executionBudget.steps > MAX_EXECUTION_STEPS) return abortBudget();
     const line = section.lines[index];
+    const directive = directiveName(line.text, options.engine);
+    if (breakSay) {
+      // GOM's own rebirth examples pair #ACT / BREAK with the same group's
+      // following #SAY. Keep that one display block only. No further action,
+      // alternate branch or next condition may be executed on this path.
+      if (collectingBreakSay) {
+        if (directive) break;
+      } else {
+        if (!directive) continue;
+        if (directive !== breakSay) break;
+        collectingBreakSay = true;
+      }
+    }
     // Runtime-only writers lose static provenance, but can use an explicit local fallback.
     for (const [name, value] of Object.entries(options.previewValues || {})) {
       const contract = inputContract(name, environment);
       if (!contract || !validPreviewValue(contract, value)) continue;
-      if (!environment.get(contract.name)?.complete) environment.set(contract.name, {
+      const previous = environment.get(contract.name);
+      if (!previous?.complete) environment.set(contract.name, {
         value, previewValue: initialPreviewDisplay(contract, value),
-        complete: true, localPreview: true, previewInputNames: [contract.name], sourceLabel: '本地预览输入',
+        complete: true, localPreview: true, previewInputNames: previous?.previewInputNames || [contract.name],
+        dependencies: previous?.dependencies, sourceLabel: '本地预览输入',
       });
     }
     snapshots.set(line.lineNumber, cloneEnvironment(environment));
-    const directive = directiveName(line.text, options.engine);
     if (directive === 'IF') {
       finishCondition();
       conditionId = conditionGroupId(section.label, conditionNumbers.get(index)!);
@@ -719,19 +770,45 @@ function executeFunction(
       const satisfied = conditionCount === 0 || (options.previewValues !== undefined
         ? conditionResult === true : options.conditionStates?.[conditionId] === true);
       sayEnabled = directive === 'SAY' ? satisfied : !satisfied;
+      if (sayEnabled) options.activeSayLines?.add(line.lineNumber);
       activeControlVariables = conditionCount > 0 ? [...conditionVariables.values()] : [];
       continue;
     }
     const trimmed = line.text.trim();
     if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('//')) continue;
     if (collectingConditions) {
-      if (conditionStopped) continue;
+      if (conditionStopped) {
+        // Short-circuit execution must not remove the remaining mutually
+        // exclusive choices from a visible #IF(1) equipment switch.
+        if (options.engine === 'GOM' && conditionThreshold === 1 && conditionTrueCount === 1) {
+          const name = previewEquipmentAlternative(trimmed, options.dataOptions);
+          const value = name && readVariable(name, environment);
+          if (name && value) recordReference(conditionVariables, name, value, environment);
+        }
+        continue;
+      }
       conditionCount++;
       if (options.previewValues !== undefined) {
-        const effects: { heroAbsent?: boolean } = {};
-        const value = evaluatePreviewCondition(trimmed, name => {
+        const effects: { heroAbsent?: boolean; registerInput: (input: DialogPreviewInput) => void } = {
+          registerInput: input => {
+            const context = previewContexts.get(environment);
+            if (!context || context.inputs.has(input.name)) return;
+            const value = context.values[input.name];
+            if (validPreviewValue(input, value)) input.value = value;
+            context.inputs.set(input.name, input);
+          },
+        };
+        // A GOM ideographic space is a real field (e.g. "no extra material")
+        // even though JavaScript trim() considers it trailing whitespace.
+        const fullWidthBlank = options.engine === 'GOM' && /^(?:[ \t]*(?:NOT[ \t]+)*EQUAL[ \t]+\S+[ \t]+)(\u3000+)[ \t]*$/i.exec(line.text);
+        const condition = fullWidthBlank ? `${trimmed} "${fullWidthBlank[1]}"` : trimmed;
+        // In GOM "EQUAL T301" checks for an empty register. The caption
+        // fallback 预览文字 must not act like a filled player reward record.
+        const emptyTextCheck = options.engine === 'GOM' && /^(?:NOT\s+)*EQUAL\s+\S+(?:\s*;.*)?$/i.test(condition);
+        const value = evaluatePreviewCondition(condition, name => {
           const runtime = readVariable(name, environment);
           if (runtime) recordReference(conditionVariables, name, runtime, environment);
+          if (emptyTextCheck && runtime?.sourceLabel === '本地预览默认值' && inputContract(name, environment)?.kind === 'text') return '';
           return readPreviewValue(name, environment);
         }, options.engine, options.dataOptions, effects, previewFunctionResolverFor(environment));
         if (effects.heroAbsent) {
@@ -792,6 +869,16 @@ function executeFunction(
         if (options.previewValues !== undefined && options.sayTraces) {
           const variables = new Map<string, DialogResolvedVariable>();
           const resolved = resolveTemplate(line.text, environment, variables, { previewUnknownText: true });
+          if (options.engine === 'GOM') {
+            for (const variable of variables.values()) {
+              if (!/^(?:GL|[NSLD])\$/.test(variable.name) || variable.sourceLabel !== '本地预览默认值') continue;
+              const candidate = [...environment].find(([key, value]) => value.sourceLine !== undefined
+                && key !== variable.name && key.toUpperCase() === variable.name.toUpperCase());
+              if (!candidate) continue;
+              const message = `第 ${line.lineNumber + 1} 行读取 ${variable.name}，第 ${candidate[1].sourceLine} 行写入 ${candidate[0]}。$ 后区分大小写`;
+              if (!warnings.includes(message)) warnings.push(message);
+            }
+          }
           for (const variable of currentControlVariables()) {
             if (!variables.has(variable.name)) variables.set(variable.name, variable);
           }
@@ -833,7 +920,7 @@ function executeFunction(
     }
     const command = parseCommand(commandSource);
     if (!command) continue;
-    if (options.previewValues !== undefined && ACT_UI_SURFACE_COMMANDS.has(command.name)) {
+    if (options.previewValues !== undefined && isUiAction(command.name, options.engine)) {
       options.activeSurfaceActionLines.add(line.lineNumber);
     }
     if (options.previewValues !== undefined && options.engine === 'GOM' && command.name === 'WHILE') {
@@ -855,8 +942,7 @@ function executeFunction(
           const nestedDirective = directiveName(candidate.text, options.engine);
           if (nestedDirective === 'SAY' || nestedDirective === 'ELSESAY') return true;
           const nestedCommand = parseCommand(stripPreviewCommandComment(candidate.text.trim()))?.name;
-          return !!nestedCommand && (ACT_UI_SURFACE_COMMANDS.has(nestedCommand)
-            || nestedCommand === 'ADDBUTTON' || nestedCommand === 'ADDBUTTONEX' || nestedCommand === 'ADDDLG');
+          return !!nestedCommand && isUiAction(nestedCommand, options.engine);
         });
         loop = { start: index, end, iterations: 0, state: saveControl(), dependencies: [], rendersVisibleOutput };
         loops.push(loop);
@@ -966,7 +1052,11 @@ function executeFunction(
           sourceReferences: [{ sourceLabel: section.label, sourceLine: line.lineNumber + 1 }] };
       }) };
     }
-    if (command.name === 'BREAK') break;
+    if (command.name === 'BREAK') {
+      if (options.previewValues === undefined || options.engine !== 'GOM') break;
+      breakSay = !conditionCount || conditionResult === true ? 'SAY' : 'ELSESAY';
+      continue;
+    }
     captureRuntimeWrites(environment, currentControlVariables(), () => {
       executeAssignment(
         command.name,
@@ -1055,7 +1145,7 @@ function retainInactiveWriteInputs(
         inspect(nested, depth + 1);
       }
     } else {
-      for (const index of runtimePreviewOutputIndexes(candidate.name, options.engine) || []) addTarget(args[index] || '', true);
+      for (const index of runtimePreviewOutputIndexes(candidate.name, options.engine, args) || []) addTarget(args[index] || '', true);
       for (const target of runtimePreviewImplicitOutputs(candidate.name, options.engine) || []) addTarget(target, true);
     }
   };
@@ -1182,14 +1272,16 @@ function executeAssignment(
       const rawPath = splitArguments(rest)[0];
       const context = previewContexts.get(environment);
       if (rawPath && context) {
-        const cleanPath = stripQuotes(rawPath.trim());
+        const cleanPath = provenPreviewPath(rawPath, environment);
+        if (!cleanPath) return;
+        const key = previewPathKey(cleanPath);
         const fileName = cleanPath.split(/[\\/]/).pop() || cleanPath;
         const alias = fileName.replace(/\.csv$/i, '').trim().toUpperCase();
         // Keep source spelling in the path, but normalize only the alias used
         // by the engine's case-insensitive shorthand lookup.
         if (alias && !/[<>$"'\r\n\x00]/.test(cleanPath) && context.resolvePreviewCsvData) {
           const paths = context.csvAliases.get(alias) || new Set<string>();
-          paths.add(cleanPath);
+          paths.add(key);
           context.csvAliases.set(alias, paths);
           // CSVOPENCACHE is a source-order operation. Read once at the open
           // command and retain that bounded snapshot for all later shorthand
@@ -1199,10 +1291,10 @@ function executeAssignment(
             // Keep the attempted path in the alias set but mark its snapshot
             // unavailable. A failed refresh must not leave stale data usable;
             // retaining the path also keeps same-basename ambiguity fail-closed.
-            context.csvTables.set(cleanPath, undefined);
+            context.csvTables.set(key, undefined);
             return;
           }
-          context.csvTables.set(cleanPath, table);
+          context.csvTables.set(key, table);
         }
       }
       return;
@@ -1449,17 +1541,6 @@ function executeAssignment(
     return;
   }
 
-  if (command === 'SETSTRINGBLANK') {
-    const target = resolveTarget(splitArguments(rest)[0] || '', environment);
-    if (target) environment.set(target, {
-      value: defaultVariableValue(target, environment),
-      complete: true,
-      sourceLabel,
-      sourceLine: sourceLine + 1,
-    });
-    return;
-  }
-
   if (command === 'CLEARVAR' && options.engine === 'GOM') {
     const args = splitArguments(rest);
     const range = clearVariableRange(args, options.engine);
@@ -1504,6 +1585,54 @@ function executeAssignment(
   }
 
   const parts = splitArguments(rest);
+  if (command === 'GETRANDOMTEXTS' && options.engine === 'GOM' && options.previewValues !== undefined) {
+    applyPreviewRandomTexts(parts, environment, options.dataOptions, fileEffects, sourceLabel, sourceLine, warnings);
+    return;
+  }
+  if (command === 'SETSTRINGBLANK' || command === 'TEXTLENGTH' || (options.engine === 'GEE' && command === 'TEXTLENGTHW')
+    || (options.engine === 'GOM' && ['CALCUMOD', 'JSONGETNODEVALUE', 'JSONGETNODEARRLEN'].includes(command))) {
+    const operand = (index: number): string | undefined => {
+      const raw = parts[index];
+      if (raw === undefined) return;
+      if (VARIABLE_NAME.test(raw)) {
+        const known = readVariable(raw, environment);
+        return known?.complete ? known.value : undefined;
+      }
+      const result = resolveTemplate(stripQuotes(raw), environment);
+      return result.complete ? result.value : undefined;
+    };
+    const write = (index: number, value?: string, previewValue?: string) => {
+      const target = resolveRuntimeOutputTarget(parts[index] || '', environment);
+      if (!target) return;
+      if (value === undefined) setUnknownRuntimeValue(environment, target, sourceLabel, sourceLine);
+      else environment.set(target, { value, previewValue: previewValue ?? value, complete: true,
+        sourceLabel, sourceLine: sourceLine + 1 });
+    };
+    if (command === 'SETSTRINGBLANK') {
+      const target = resolveRuntimeOutputTarget(parts[0] || '', environment);
+      const current = target ? readVariable(target, environment) : undefined;
+      const width = parsePreviewCsvIndex(operand(1) ?? ''), side = operand(2);
+      const length = previewTextLength(current?.value);
+      if (parts.length !== 3 || !target || !/^[SA]/i.test(target) || !current?.complete || length === undefined
+        || !width || width > 100 || (side !== '0' && side !== '1')) write(0);
+      else {
+        const spaces = ' '.repeat(Math.max(0, width - length));
+        const pad = (text: string) => side === '0' ? spaces + text : text + spaces;
+        write(0, pad(current.value), pad(current.previewValue ?? current.value));
+      }
+    } else if (command === 'CALCUMOD') {
+      const result = parts.length === 4 ? previewMod(operand(0), operand(1)) : undefined;
+      write(2, result?.[0]);
+      write(3, result?.[1]);
+    } else if (command.startsWith('JSON')) {
+      const value = parts.length <= 4 ? previewJsonValue(operand(0), operand(1), command === 'JSONGETNODEARRLEN', operand(3)) : undefined;
+      write(2, value, value === undefined ? undefined : protectPreviewText(value));
+    } else {
+      const length = parts.length === 2 ? previewTextLength(operand(0), command === 'TEXTLENGTHW') : undefined;
+      write(1, length?.toString());
+    }
+    return;
+  }
   const percentage = (command === 'PERCENT' && options.engine !== 'GEE') ? 'ratio'
     : (command === (options.engine === 'GEE' ? 'CALCPERCENT' : 'CALCPER')) ? 'portion' : undefined;
   if (options.previewValues !== undefined && percentage) {
@@ -1539,19 +1668,27 @@ function executeAssignment(
   if (command === 'READCONFIGFILEITEM' && parts.length >= 4) {
     const target = resolveTarget(parts[3], environment);
     if (!target) return;
-    const filePath = resolveTemplate(parts[0], environment);
-    const section = resolveTemplate(parts[1], environment);
-    const key = resolveTemplate(parts[2], environment);
-    const result = options.dataOptions?.resolveConfigValues?.({
+    const boundedReader = options.engine === 'GOM' && options.previewValues !== undefined
+      ? options.dataOptions?.resolvePreviewConfigValues : undefined;
+    const path = boundedReader ? provenPreviewPath(parts[0], environment) : undefined;
+    const filePath = boundedReader ? { value: path ?? '', complete: !!path } : resolveTemplate(parts[0], environment);
+    const section = resolveTemplate(stripQuotes(parts[1]), environment);
+    const key = resolveTemplate(stripQuotes(parts[2]), environment);
+    const reader = boundedReader ?? options.dataOptions?.resolveConfigValues;
+    const result = filePath.complete && section.complete && key.complete ? reader?.({
       path: filePath.value,
       section: section.value,
       key: key.value,
-    });
+    }) : undefined;
     const value = filePath.complete && section.complete && key.complete
       && result?.complete && result.values.length === 1
       ? { value: result.values[0], complete: true }
       : { value: defaultVariableValue(target, environment), complete: false };
-    environment.set(target, { ...value, sourceLabel, sourceLine: sourceLine + 1 });
+    const configField = !!boundedReader && value.complete && !parts[1].includes('<$')
+      && (!parts[2].includes('<$') || /^\d{1,10}$/.test(key.value)) && VARIABLE_NAME.test(parts[3])
+      && (parts.length === 4 || (parts.length === 5 && /^FAST$/i.test(parts[4])))
+      && !/[<>\x00-\x1f$]/.test(value.value);
+    environment.set(target, { ...value, configField, sourceLabel, sourceLine: sourceLine + 1 });
     return;
   }
 
@@ -1609,6 +1746,62 @@ function executeAssignment(
         `列表 ${filePath.value || parts[0]} 在读取前会被运行时命令改写；Ctrl+F12 已禁止借用磁盘旧快照`
       );
     }
+    return;
+  }
+
+  if (options.engine === 'GOM' && options.previewValues !== undefined
+    && ['CSVGETCELLTEXT', 'CSVGETCELLINFO', 'CSVFINDTEXTROW'].includes(command)) {
+    const context = previewContexts.get(environment)!;
+    const path = provenPreviewPath(parts[0] || '', environment);
+    const key = path && previewPathKey(path);
+    const text = command === 'CSVGETCELLTEXT', info = command === 'CSVGETCELLINFO';
+    const modeIndex = text ? 5 : info ? 3 : 6;
+    const mode = (parts[modeIndex] ?? '').toUpperCase();
+    const base = text ? parts[4] ?? '0' : '0';
+    const valid = (mode === '' || mode === 'CACHE' || ((text || info) && mode === 'FILE'))
+      && parts.length <= modeIndex + 1 && /^(0|1)$/.test(base);
+    const read = (index: number): string | undefined => {
+      if (!parts[index]) return;
+      const result = resolveTemplate(stripQuotes(parts[index]), environment);
+      return result.complete ? result.value : undefined;
+    };
+    const write = (index: number, result: string | number | undefined) => {
+      const target = resolveRuntimeOutputTarget(parts[index] || '', environment);
+      if (!target) return;
+      if (result === undefined) setUnknownRuntimeValue(environment, target, sourceLabel, sourceLine);
+      else environment.set(target, { value: String(result), complete: true, sourceLabel, sourceLine: sourceLine + 1 });
+    };
+    const getTable = () => {
+      if (!valid || !key || !path) return;
+      if (mode === 'CACHE') return context.csvTables.get(key);
+      if (!mode && context.csvCoordinates.has(key)) return context.csvCoordinates.get(key);
+      // Live host supplies the bounded local-Envir reader. Plain table
+      // resolvers are also supported by offline/in-memory preview callers.
+      const reader = options.dataOptions?.resolvePreviewFileCsvData ?? options.dataOptions?.resolveTableData;
+      const table = reader?.({ path, format: 'csv' });
+      if (!mode) context.csvCoordinates.set(key, table);
+      return table;
+    };
+    const table = getTable();
+    const rows = table?.complete ? table.rows : undefined;
+    if (text) {
+      const row = parsePreviewCsvIndex(read(1) ?? ''), column = parsePreviewCsvIndex(read(2) ?? '');
+      write(3, row !== undefined && column !== undefined ? rows?.[row - Number(base)]?.[column - Number(base)] : undefined);
+    } else if (info) {
+      write(1, rows?.length);
+      write(2, rows?.reduce((maximum, row) => Math.max(maximum, row.length), 0));
+    } else {
+      const search = read(1), range = read(2), column = parsePreviewCsvIndex(read(3) ?? ''), direction = read(4);
+      const cache = mode === 'CACHE';
+      const bounds = /^(\d+)~(\d+)$/.exec(range || '');
+      const validRange = !cache || /^ALL$/i.test(range ?? '') || (bounds && Number(bounds[1]) >= 1 && Number(bounds[2]) >= Number(bounds[1]));
+      const result = rows && search !== undefined && range !== undefined && validRange
+        && column !== undefined && (!cache || column > 0) && (direction === '0' || direction === '1')
+        ? findCsvRow(rows, search, range, column, Number(direction), cache) : undefined;
+      write(5, result);
+    }
+    if (!rows) warnings.push(`第 ${sourceLine + 1} 行 ${command} ${!valid ? '参数格式不正确' : mode === 'CACHE'
+      ? '未取得已打开的 CSV 缓存' : '没有可确认的本地 CSV 数据'}`);
     return;
   }
 
@@ -1692,15 +1885,25 @@ function executeAssignment(
     const itemName = resolveTemplate(rawItemName, environment);
     const field = resolveTemplate(rawField, environment);
     const literalNameVariable = /^<\$STR\(\s*([^()]+)\s*\)>$/i.exec(rawItemName)?.[1];
+    const nameValue = literalNameVariable && VARIABLE_NAME.test(literalNameVariable.trim())
+      ? environment.get(normalizeScriptVariableName(literalNameVariable.trim())) : undefined;
     const literalName = literalNameVariable
-      ? environment.get(normalizeScriptVariableName(literalNameVariable.trim()))?.sourceLiteral === true
-      : !/<\$/i.test(rawItemName);
+      ? (nameValue?.sourceLiteral === true && nameValue.value === itemName.value) || ((nameValue?.sampledItemName || nameValue?.configField)
+        && nameValue.value === itemName.value && itemName.value === itemName.value.trim() && itemName.value.length <= 256
+        && !/[<>\x00-\x1f$"'\\/@|]/.test(itemName.value))
+      : !/<\$/i.test(rawItemName) || (options.engine === 'GOM'
+        && literalDatabaseName(rawItemName, itemName.value, environment));
     const result = itemName.complete && field.complete
       ? options.dataOptions?.resolveDatabaseField?.({
         itemName: itemName.value,
         field: field.value,
       })
       : undefined;
+    if (options.previewValues !== undefined && options.dataOptions?.resolveDatabaseField && itemName.complete
+      && literalName && rawField.trim().toUpperCase() === 'IDX' && !result?.complete && itemName.value.trim()) {
+      const message = `第 ${sourceLine + 1} 行物品“${itemName.value.slice(0, 80)}”在当前数据库中未唯一匹配 IDX`;
+      if (!warnings.includes(message)) warnings.push(message);
+    }
     environment.set(target, {
       value: result?.complete ? result.value : defaultVariableValue(target, environment),
       complete: result?.complete === true,
@@ -1721,6 +1924,10 @@ function executeAssignment(
     const delimiter = stripQuotes(parts[0]);
     const references = new Map<string, DialogResolvedVariable>();
     const source = resolveTemplate(parts[1], environment, references);
+    const direct = /^<\$STR\(\s*([^()]+)\s*\)>$/i.exec(parts[1])?.[1];
+    const from = direct && VARIABLE_NAME.test(direct) ? environment.get(normalizeScriptVariableName(direct)) : undefined;
+    const configField = from?.configField === true && from.value === source.value && source.complete
+      && delimiter.length === 1 && !/[<>$]/.test(delimiter);
     const preview = resolveTemplate(parts[1], environment, undefined, { previewUnknownText: true });
     const localPreview = [...references.values()].some(reference => reference.localPreview);
     const values = delimiter ? source.value.split(delimiter) : [source.value];
@@ -1740,6 +1947,7 @@ function executeAssignment(
         value: values[index] ?? defaultVariableValue(target, environment),
         ...(values[index] !== undefined ? { previewValue: displays[index] } : {}),
         localPreview,
+        configField: configField && values[index] !== undefined && VARIABLE_NAME.test(rawTarget),
         dependencies: [...references.values()],
         complete: source.complete && values[index] !== undefined,
         sourceLabel,
@@ -1779,13 +1987,99 @@ function executeAssignment(
   }
 }
 
+/** For names such as 货币：<$STR(S$类型)> the entire name must be composed
+ * of source text and one exact MOV literal. Never concatenate an IDX value,
+ * config row, sampled text, user input, or a nested selector into a proof. */
+function literalDatabaseName(raw: string, resolved: string, environment: ReadonlyMap<string, RuntimeValue>): boolean {
+  const match = /^([^<>$"'\s]*)<\$STR\(([^()]+)\)>([^<>$"'\s]*)$/i.exec(raw);
+  if (!match || !/^(?:[SATZ]\d+|S\$[\w\u3400-\u9fff]+)$/i.test(match[2])) return false;
+  const value = environment.get(normalizeScriptVariableName(match[2]));
+  return !!value?.complete && value.sourceLiteral === true && !!value.value && resolved.length <= 256
+    && !/[<>\x00-\x1f$"'\\/@|]/.test(resolved) && resolved === match[1] + value.value + match[3];
+}
+
+function applyPreviewRandomTexts(parts: readonly string[], environment: Map<string, RuntimeValue>,
+  dataOptions: ScriptPreviewDataOptions | undefined, effects: RuntimeFileEffects,
+  sourceLabel: string, sourceLine: number, warnings: string[]): void {
+  const { random } = previewContexts.get(environment)!;
+  const first = /^([SATZ])(\d{1,3})$/i.exec(parts[2] || '');
+  const family = first?.[1].toUpperCase(), start = Number(first?.[2]);
+  const limit = family === 'T' || family === 'Z' ? 500 : 1000;
+  const output = resolveRuntimeOutputTarget(parts[3] || '', environment);
+  const countText = resolveTemplate(parts[1] || '', environment);
+  const count = countText.complete ? parsePreviewCsvIndex(countText.value) : undefined;
+  const fail = (reason: string) => {
+    if (output) setUnknownRuntimeValue(environment, output, sourceLabel, sourceLine);
+    if (family) {
+      const known = new Set([...environment.keys(), ...previewContexts.get(environment)!.inputs.keys()]);
+      for (const name of known) {
+        if (name[0] !== family || !/^\d+$/.test(name.slice(1))) continue;
+        const index = Number(name.slice(1));
+        if (index >= start && index < (count === undefined ? limit : start + count)) {
+          setUnknownRuntimeValue(environment, name, sourceLabel, sourceLine);
+        }
+      }
+    }
+    const message = `第 ${sourceLine + 1} 行 GETRANDOMTEXTS ${reason}`;
+    if (!warnings.includes(message)) warnings.push(message);
+  };
+  if (!family || !output || inputContract(output, environment)?.kind !== 'number' || !count
+    || start + count > limit || parts.length > 5 || (parts[4] && !/^OLDMODE$/i.test(parts[4]))) {
+    return fail('数量、固定变量区间或参数不正确');
+  }
+  const path = provenPreviewPath(parts[0], environment);
+  if (!path || !/\.txt$/i.test(path)) return fail('缺少可确认的本地 TXT 名单路径');
+  if (listReadWasInvalidated({ value: path, complete: true }, effects)) return fail('名单已被脚本改写，无法使用磁盘旧值');
+  const key = previewPathKey(path);
+  if (!random.lists.has(key)) {
+    if (random.lists.size >= 32) return fail('超出本地名单读取上限');
+    const list = dataOptions?.resolvePreviewRandomList?.({ path });
+    if (!list?.complete || list.lines.length > 20000 || list.lines.some(line => line.length > 4096 || /[\r\n\x00]/.test(line))) {
+      random.lists.set(key, undefined);
+    } else {
+      const lines = [...new Set(list.lines.filter(line => line.trim().length > 0))];
+      // Stable shuffle per source path, then cycle over the shuffled candidates.
+      // A redraw thus retains its sample, and adjacent samples always differ
+      // when the list contains more than one possible answer.
+      let seed = 0x9e3779b9;
+      for (const char of key) seed = Math.imul(seed ^ char.charCodeAt(0), 16777619) >>> 0;
+      for (let i = lines.length - 1; i > 0; i--) {
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+        const j = Math.floor(seed * (i + 1) / 0x100000000);
+        [lines[i], lines[j]] = [lines[j], lines[i]];
+      }
+      random.lists.set(key, lines);
+    }
+  }
+  const candidates = random.lists.get(key);
+  if (!candidates) return fail('本地名单缺失、路径不唯一或文件不符合读取限制');
+  const actual = Math.min(candidates.length, count);
+  random.used ||= actual > 0;
+  for (let i = 0; i < count; i++) {
+    const target = `${family}${start + i}`;
+    if (i >= actual) {
+      setUnknownRuntimeValue(environment, target, sourceLabel, sourceLine);
+      continue;
+    }
+    const value = candidates[(random.sample + sourceLine + i) % candidates.length];
+    environment.set(target, { value, previewValue: protectPreviewText(value), complete: true, localPreview: true,
+      sampledItemName: value === value.trim() && value.length <= 256 && !/[<>\x00-\x1f$"'\\/@|]/.test(value),
+      sourceLabel, sourceLine: sourceLine + 1 });
+  }
+  environment.set(output, { value: String(actual), complete: true, localPreview: true, sourceLabel, sourceLine: sourceLine + 1 });
+  if (actual < count) {
+    const message = `第 ${sourceLine + 1} 行 GETRANDOMTEXTS 需要 ${count} 条，名单去重后只有 ${actual} 条`;
+    if (!warnings.includes(message)) warnings.push(message);
+  }
+}
+
 function unmodeledRuntimeOutputTargets(
   command: string,
   parts: readonly string[],
   environment: ReadonlyMap<string, RuntimeValue>,
   engine: EngineId
 ): string[] | undefined {
-  const indexes = runtimePreviewOutputIndexes(command, engine);
+  const indexes = runtimePreviewOutputIndexes(command, engine, parts);
   const families = runtimePreviewOutputFamilyIndexes(command, engine);
   const implicit = runtimePreviewImplicitOutputs(command, engine);
   if (!indexes && !families && !implicit) return undefined;
@@ -2353,22 +2647,51 @@ function normalizeScriptDataPath(value: string): string | undefined {
   return `${prefix || ''}${absolute ? '\\' : ''}${normalizedBody}`;
 }
 
+/** Only source literals can select a local file. A complete numeric input,
+ * default or returned value must never become a pathname capability. */
+function provenPreviewPath(raw: string, environment: ReadonlyMap<string, RuntimeValue>): string | undefined {
+  const source = stripQuotes(raw);
+  if (!source || source.length > 1024) return;
+  let valid = true;
+  const result = source.replace(/<\$STR\(([^()]+)\)>/gi, (_, name: string) => {
+    const value = environment.get(normalizeScriptVariableName(name.trim()));
+    if (!value?.complete || !value.sourceLiteral || value.localPreview || !/^[\w\u3400-\u9fff-]{1,128}$/.test(value.value)) {
+      valid = false;
+      return '';
+    }
+    return value.value;
+  });
+  return valid && result.length <= 1024 && !/[<>$"'\r\n\x00]/.test(result) ? result : undefined;
+}
+
+function previewPathKey(path: string): string {
+  return path.replace(/\//g, '\\').toUpperCase();
+}
+
 function findCsvRow(
   rows: readonly (readonly string[])[],
   search: string,
   rangeExpression: string,
   column: number,
-  mode: number
+  mode: number,
+  explicitCache = false
 ): number {
   if (!Number.isInteger(column) || column < 0) return -1;
   const range = /^\s*(\d+)\s*[~-]\s*(\d+)\s*$/.exec(rangeExpression);
-  const start = range ? Number(range[1]) : 0;
-  const end = range ? Number(range[2]) : Math.max(0, rows.length - 1);
-  const matches: number[] = [];
+  const base = explicitCache ? 1 : 0;
+  const start = range ? Number(range[1]) - base : 0;
+  const end = range ? Number(range[2]) - base : rows.length - 1;
+  const key = (value: string) => explicitCache ? value.replace(/[a-z]/g, char => char.toUpperCase()) : value;
+  const expected = key(search);
+  let found = -1;
   for (let row = Math.max(0, start); row <= Math.min(end, rows.length - 1); row++) {
-    if (String(rows[row]?.[column] ?? '') === search) matches.push(row);
+    const cell = rows[row]?.[column - base];
+    if (cell !== undefined && key(String(cell)) === expected) {
+      found = row + base;
+      if (mode !== 1) break;
+    }
   }
-  return mode === 1 ? (matches[matches.length - 1] ?? -1) : (matches[0] ?? -1);
+  return found;
 }
 
 function mergeDependencies(
@@ -2701,7 +3024,9 @@ function uiLinkReferences(source: string): string[] {
 }
 
 function cloneEnvironment(source: ReadonlyMap<string, RuntimeValue>): Map<string, RuntimeValue> {
-  const result = new Map([...source].map(([key, value]) => [key, { ...value }]));
+  // Assignments replace immutable bindings. Copy the register map, never
+  // the thousands of unchanged values at every intermediate script line.
+  const result = new Map(source);
   const context = previewContexts.get(source);
   if (context) {
     // Runtime snapshots must retain the cache state that existed at the
@@ -2711,6 +3036,7 @@ function cloneEnvironment(source: ReadonlyMap<string, RuntimeValue>): Map<string
       ...context,
       csvAliases: new Map([...context.csvAliases].map(([alias, paths]) => [alias, new Set(paths)])),
       csvTables: new Map(context.csvTables),
+      csvCoordinates: new Map(context.csvCoordinates),
       ...(context.declaredAliases ? { declaredAliases: new Map(context.declaredAliases) } : {}),
       activeReferences: undefined,
     });

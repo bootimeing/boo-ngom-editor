@@ -57,6 +57,7 @@ export interface AccessMutationResult {
   preMutationSha256: string;
   postMutationSha256: string;
   rowId?: number;
+  rowIndex?: number;
 }
 
 interface BridgeTable {
@@ -96,6 +97,7 @@ interface Mutation {
   rowId?: number;
   where?: Record<string, unknown>;
   values?: Record<string, unknown>;
+  uniqueIdxFrom?: number;
 }
 
 const scalarTypes = new Set(['boolean', 'byte', 'integer', 'long', 'currency', 'float', 'double', 'datetime', 'text', 'memo', 'repid', 'numeric', 'bigint']);
@@ -137,12 +139,68 @@ export class AccessDatabaseSession {
     });
   }
 
-  async createRow(tableName: string, values: Record<string, unknown>, autoBackup = true): Promise<AccessMutationResult> {
+  async createRow(tableName: string, values: Record<string, unknown>, autoBackup = true, orderBy?: string): Promise<AccessMutationResult> {
     return this.enqueue(async () => {
       const meta = await this.writableTable(tableName);
       const normalized = normalizeValues(meta, values);
       if (Object.keys(normalized).length === 0) throw new Error('没有可新增的字段');
-      return this.mutate(meta, [{ kind: 'create', values: normalized, rowId: this.nextToken++ }], autoBackup);
+      const result = await this.mutate(meta, [{ kind: 'create', values: normalized, rowId: this.nextToken++ }], autoBackup);
+      const table = this.snapshot?.tables.get(tableName);
+      if (table && result.rowId !== undefined) {
+        const order = table.rows.map((_, index) => index);
+        if (orderBy) order.sort((a, b) => Number(table.rows[a][orderBy] ?? 0) - Number(table.rows[b][orderBy] ?? 0));
+        const rowIndex = order.findIndex(index => table.tokens[index] === result.rowId);
+        if (rowIndex >= 0) result.rowIndex = rowIndex;
+      }
+      return result;
+    });
+  }
+
+  async insertBlankRowAfter(
+    tableName: string, rowId: unknown, column: string, autoBackup = true
+  ): Promise<AccessMutationResult & { rowIndex: number }> {
+    return this.enqueue(async () => {
+      const meta = await this.writableTable(tableName);
+      const field = writableIdx(meta, column);
+      const table = this.getTable(tableName);
+      const anchor = table.tokens.indexOf(normalizeToken(rowId));
+      if (anchor < 0) throw new Error('MDB 记录身份已失效，请刷新或重新打开数据库');
+      const positions = new Map<number, number>();
+      const next = Number(table.rows[anchor][column]) + 1;
+      let rowIndex = 0;
+      for (const [index, row] of table.rows.entries()) {
+        const value = row[column];
+        if (typeof value !== 'number' || !Number.isSafeInteger(value) || positions.has(value)) {
+          throw new Error('MDB 插入空行需要唯一且非空的整数 IDX，请先执行 IDX 自动排序');
+        }
+        positions.set(value, index);
+        if (value < next) rowIndex++;
+      }
+      // Access does not guarantee physical insert order. Free just the occupied
+      // run after the anchor, starting at the far end to respect unique indexes.
+      let gap = next;
+      while (positions.has(gap)) gap++;
+      normalizeValue(field, gap);
+      const operations: Mutation[] = [];
+      for (let value = gap - 1; value >= next; value--) {
+        const index = positions.get(value)!;
+        operations.push({ kind: 'update', rowId: table.tokens[index], uniqueIdxFrom: value, values: { [column]: value + 1 } });
+      }
+      const token = this.nextToken++;
+      operations.push({ kind: 'create', values: { [column]: next }, rowId: token });
+      const mutation = await this.mutate(meta, operations, autoBackup);
+      return { ...mutation, rowId: token, rowIndex };
+    });
+  }
+
+  async renumberIdx(
+    tableName: string, column: string, autoBackup = true, orderByIdx = false
+  ): Promise<AccessMutationResult | undefined> {
+    return this.enqueue(async () => {
+      const meta = await this.writableTable(tableName);
+      const field = writableIdx(meta, column);
+      const operations = planIdxUpdates(meta, this.getTable(tableName), field, orderByIdx);
+      return operations.length ? this.mutate(meta, operations, autoBackup) : undefined;
     });
   }
 
@@ -322,11 +380,7 @@ export class AccessDatabaseSession {
     const table = this.getTable(meta.name);
     const index = table.tokens.indexOf(token);
     if (index < 0) throw new Error('MDB 记录身份已失效，请刷新或重新打开数据库');
-    const row = table.rows[index];
-    const names = meta.primaryKey.length ? meta.primaryKey : meta.columns;
-    const where: Record<string, unknown> = Object.create(null);
-    for (const name of names) where[name] = wireValue(row[name]);
-    return where;
+    return identityWhere(meta, table.rows[index]);
   }
 
   private async mutate(meta: AccessTableMetadata, operations: Mutation[], autoBackup: boolean): Promise<AccessMutationResult> {
@@ -339,7 +393,7 @@ export class AccessDatabaseSession {
       fs.copyFileSync(this.filePath, candidatePath, fs.constants.COPYFILE_EXCL);
       if (fileSha256(candidatePath) !== before.sha256) throw new Error('MDB 源文件在复制期间发生变化，请刷新后重试');
       const bridge = this.bridgeFor(provider);
-      const result = await bridge.request({ action: 'mutate', filePath: candidatePath, tableName: meta.name, operations: operations.map(({ rowId: _rowId, ...operation }) => operation) });
+      const result = await bridge.request({ action: 'mutate', filePath: candidatePath, tableName: meta.name, operations: bridgeOperations(operations) });
       const after = readSnapshot(candidatePath);
       const rowId = verifyCandidate(before, after, meta, operations);
       if (result.rowCount !== after.tables.get(meta.name)?.rows.length) throw new Error('MDB 保存后的记录数与 Provider 报告不一致');
@@ -582,6 +636,87 @@ function validBridgeTables(value: unknown): value is BridgeTable[] {
   return true;
 }
 
+function identityWhere(meta: AccessTableMetadata, row: Record<string, unknown>): Record<string, unknown> {
+  const names = meta.primaryKey.length ? meta.primaryKey : meta.columns;
+  const where: Record<string, unknown> = Object.create(null);
+  for (const name of names) where[name] = wireValue(row[name]);
+  return where;
+}
+
+// Only the IDX planner can certify a unique old value in the current snapshot.
+// Reuse the parameterized command for these moves. Keep every original token
+// and full row in verifyCandidate, and use regular identities for ties / NULLs.
+function bridgeOperations(operations: Mutation[]): object[] {
+  const result: object[] = [];
+  let batch: { kind: 'moveIdx'; column: string; pairs: number[] } | undefined;
+  for (const { rowId: _rowId, uniqueIdxFrom, ...operation } of operations) {
+    if (uniqueIdxFrom === undefined) {
+      batch = undefined;
+      result.push(operation);
+      continue;
+    }
+    const [column, to] = Object.entries(operation.values!)[0];
+    if (!batch || batch.column !== column || batch.pairs.length === 20000) {
+      batch = { kind: 'moveIdx', column, pairs: [] };
+      result.push(batch);
+    }
+    batch.pairs.push(uniqueIdxFrom, to as number);
+  }
+  return result;
+}
+
+function writableIdx(meta: AccessTableMetadata, name: string): AccessColumnMetadata {
+  const field = meta.columnMetadata.find(column => column.name === name);
+  const allowed = /^(?:idx|fld_idx)$/i.test(name) || (/^(?:tbl_)?stditems?$/i.test(meta.name) && /^fld_index$/i.test(name));
+  if (!allowed || !field?.editable || !['byte', 'integer', 'long'].includes(field.type)) {
+    throw new Error('MDB 需要可写的整数 IDX 字段，自动编号和只读字段无法参与');
+  }
+  return field;
+}
+
+function planIdxUpdates(
+  meta: AccessTableMetadata, table: SnapshotTable, field: AccessColumnMetadata, orderByIdx: boolean
+): Mutation[] {
+  const column = field.name;
+  const current = table.rows.map(row => row[column] as number | null);
+  if (current.length) normalizeValue(field, current.length - 1);
+  const order = current.map((_, index) => index);
+  if (orderByIdx) order.sort((a, b) => Number(current[a] ?? 0) - Number(current[b] ?? 0));
+  const occupants = new Map<number, number>();
+  const pending = new Set<number>();
+  for (const [target, index] of order.entries()) {
+    const value = current[index];
+    if (value != null) occupants.set(value, (occupants.get(value) || 0) + 1);
+    if (target !== value) pending.add(target);
+  }
+
+  // Move into free slots first. A permutation cycle needs just one temporary
+  // slot; the subsequent UPDATE must then match that temporary key.
+  const ready = [...pending].filter(target => !occupants.has(target));
+  const operations: Mutation[] = [];
+  while (pending.size) {
+    const free = ready.pop();
+    const target = free ?? pending.values().next().value!;
+    const index = order[target];
+    const old = current[index];
+    const value = free ?? (field.type === 'integer' && current.length === 32768 ? -1 : current.length);
+    normalizeValue(field, value);
+    const identity = old != null && occupants.get(old) === 1
+      ? { uniqueIdxFrom: old }
+      : { where: identityWhere(meta, table.rows[index]) };
+    operations.push({ kind: 'update', rowId: table.tokens[index], ...identity, values: { [column]: value } });
+    if (free !== undefined) pending.delete(target);
+    current[index] = value;
+    occupants.set(value, 1);
+    if (old != null) {
+      const remaining = occupants.get(old)! - 1;
+      occupants.set(old, remaining);
+      if (!remaining && pending.has(old)) ready.push(old);
+    }
+  }
+  return operations;
+}
+
 function normalizeValues(meta: AccessTableMetadata, values: Record<string, unknown>): Record<string, unknown> {
   if (!values || typeof values !== 'object' || Array.isArray(values) || ![Object.prototype, null].includes(Object.getPrototypeOf(values))) throw new Error('MDB 记录内容格式无效');
   const result: Record<string, unknown> = Object.create(null);
@@ -661,30 +796,32 @@ function verifyCandidate(before: Snapshot, after: Snapshot, meta: AccessTableMet
   }
   const original = before.tables.get(meta.name)!;
   const candidate = after.tables.get(meta.name)!;
-  const expected = original.rows.map((row, index) => ({ row, token: original.tokens[index] }));
+  const expected = new Map(original.rows.map((row, index) => [original.tokens[index], row]));
   let changedToken: number | undefined;
   let created: Mutation | undefined;
   for (const operation of operations) {
     changedToken = operation.rowId;
     if (operation.kind === 'create') { created = operation; continue; }
-    const index = expected.findIndex(item => item.token === operation.rowId);
-    if (index < 0) throw new Error('MDB 待修改记录身份已经失效');
-    if (operation.kind === 'delete') expected.splice(index, 1);
-    else expected[index] = { row: { ...expected[index].row, ...operation.values }, token: expected[index].token };
+    const row = changedToken === undefined ? undefined : expected.get(changedToken);
+    if (!row || changedToken === undefined) throw new Error('MDB 待修改记录身份已经失效');
+    if (operation.kind === 'delete') expected.delete(changedToken);
+    else expected.set(changedToken, { ...row, ...operation.values });
   }
-  if (candidate.rows.length !== expected.length + (created ? 1 : 0)) throw new Error('MDB 保存后的记录数量不符合预期');
-  const available = candidate.rows.map((row, index) => ({ row, index, signature: signatureFor(row, meta) }));
+  if (candidate.rows.length !== expected.size + (created ? 1 : 0)) throw new Error('MDB 保存后的记录数量不符合预期');
+  const available = new Map(candidate.rows.map((row, index) => [signatureFor(row, meta), index]));
+  if (available.size !== candidate.rows.length) throw new Error('修改结果产生了重复的记录身份，源文件未修改');
   candidate.tokens = [];
-  for (const item of expected) {
-    const signature = signatureFor(item.row, meta);
-    const index = available.findIndex(row => row.signature === signature);
-    if (index < 0) throw new Error('MDB 保存后字段值未能通过独立回读核验，源文件未修改');
-    candidate.tokens[available[index].index] = item.token;
-    available.splice(index, 1);
+  for (const [token, row] of expected) {
+    const signature = signatureFor(row, meta);
+    const index = available.get(signature);
+    if (index === undefined) throw new Error('MDB 保存后字段值未能通过独立回读核验，源文件未修改');
+    candidate.tokens[index] = token;
+    available.delete(signature);
   }
   if (created) {
-    if (available.length !== 1 || !Object.entries(created.values || {}).every(([name, value]) => canonicalValue(available[0].row[name], meta.columnMetadata.find(column => column.name === name)) === canonicalValue(value, meta.columnMetadata.find(column => column.name === name)))) throw new Error('MDB 新增记录未能通过独立回读核验，源文件未修改');
-    candidate.tokens[available[0].index] = created.rowId!;
+    const index = available.values().next().value;
+    if (index === undefined || available.size !== 1 || !Object.entries(created.values || {}).every(([name, value]) => canonicalValue(candidate.rows[index][name], meta.columnMetadata.find(column => column.name === name)) === canonicalValue(value, meta.columnMetadata.find(column => column.name === name)))) throw new Error('MDB 新增记录未能通过独立回读核验，源文件未修改');
+    candidate.tokens[index] = created.rowId!;
   }
   if (identityReadOnlyReason(candidate, meta)) throw new Error('修改结果产生了重复或不安全的记录身份，源文件未修改');
   return operations.length === 1 && operations[0].kind !== 'delete' ? changedToken : undefined;
@@ -697,7 +834,7 @@ function remapTokens(original: SnapshotTable, candidate: SnapshotTable): void {
 }
 
 function signatureFor(row: Record<string, unknown>, meta: AccessTableMetadata, names = meta.columns): string {
-  return JSON.stringify(names.map(name => [name, canonicalValue(row[name], meta.columnMetadata.find(column => column.name === name))]));
+  return JSON.stringify(names.map((name, index) => [name, canonicalValue(row[name], names === meta.columns ? meta.columnMetadata[index] : meta.columnMetadata.find(column => column.name === name))]));
 }
 
 function canonicalValue(value: unknown, column?: AccessColumnMetadata): string {

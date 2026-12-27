@@ -23,6 +23,8 @@ export interface PreviewScriptProgram {
   resolutions: Map<string, PreviewScriptSourceResolution>;
   sources: Map<string, { rawPath: string; purpose: PreviewScriptSourcePurpose; resolution: PreviewScriptSourceResolution }>;
   warnings: string[];
+  /** Compatibility imports may be inspected and replayed, never patched. */
+  readOnlyBlocks: { uri: string; start: number; end: number }[];
 }
 
 interface SourceLine { start: number; end: number; body: string; eol: string }
@@ -35,6 +37,8 @@ interface SourceUnit {
   lines: SourceLine[];
   calls: Map<number, CallSite>;
   stripped: Set<number>;
+  /** Unclicked handlers in a shared block may publish links but not import business dependencies. */
+  deferredCalls?: Set<number>;
 }
 interface ImportUnit extends SourceUnit {
   originalLabel: string;
@@ -42,6 +46,7 @@ interface ImportUnit extends SourceUnit {
   labelLine: SourceLine;
   identity: string;
   blocked: boolean;
+  grouped?: boolean;
 }
 
 const MAX_SOURCES = 64;
@@ -103,11 +108,54 @@ function callHasArguments(suffix: string): boolean | undefined {
   return undefined;
 }
 
+interface PreviewProgramSelection {
+  selectedTargets?: readonly string[];
+  entryOffset?: number;
+  layout?: boolean;
+}
+
+/** Discover literal UI links without granting them permission to load other files. */
+function previewGroups(groups: ReadonlyMap<string, SourceLine[]>, entry: string,
+  selection: PreviewProgramSelection, privateBlock: boolean): { reachable: Set<string>; deferredCalls: Set<number> } | undefined {
+  const reachable = new Set([labelKey(entry)]);
+  const active = new Set([labelKey(entry), ...(selection.selectedTargets || []).slice(0, 32).map(labelKey)]);
+  const jumps = new Map<string, Set<string>>();
+  for (const key of reachable) {
+    const next = new Set<string>();
+    jumps.set(key, next);
+    for (const line of groups.get(key) || []) {
+      const value = structuralText(line);
+      if (!value) continue;
+      if (selection.layout && /^(?:#(?:ELSE)?SAY\b|<[^>]+>)/i.test(value)) active.add(key);
+      const jump = /^#?GOTO\s+(@[^\s\[\]{}()<>|$;]+)/i.exec(value)?.[1];
+      if (jump && groups.has(labelKey(jump))) {
+        next.add(labelKey(jump));
+        reachable.add(labelKey(jump));
+      }
+      // Preserve style separators in display strings, and accept @@INPUT callbacks.
+      if (line.body.includes('<')) for (const match of line.body.matchAll(/\/@?(@[^\s\[\]{}()<>|$;:,]+)/g)) {
+        if (groups.has(labelKey(match[1]))) reachable.add(labelKey(match[1]));
+      }
+      if (privateBlock && reachable.size > 32) return undefined;
+    }
+  }
+  for (const key of active) for (const target of jumps.get(key) || []) active.add(target);
+  const deferredCalls = new Set<number>();
+  // Primary CALLEX numbering is source ordered. Do not shift its suffixes by
+  // suppressing an earlier invocation when the cursor moves to a later label.
+  const call = privateBlock ? /^\s*#CALL(?:EX)?\b/i : /^\s*#CALL\b/i;
+  for (const [key, lines] of groups) if (!active.has(key)) {
+    for (const line of lines) if (call.test(line.body)) deferredCalls.add(line.start);
+  }
+  return { reachable, deferredCalls };
+}
+
 /** A bounded, read-only loading pass, not a server interpreter or a source-file rewrite. */
 export function buildPreviewScriptProgram(
   primary: PreviewScriptSource,
   engine: EngineId,
   resolve: (rawPath: string, purpose?: PreviewScriptSourcePurpose) => PreviewScriptSourceResolution,
+  selection: PreviewProgramSelection = {},
 ): PreviewScriptProgram {
   const warnings: string[] = [];
   const resolutions = new Map<string, PreviewScriptSourceResolution>();
@@ -115,8 +163,25 @@ export function buildPreviewScriptProgram(
   const warn = (message: string) => { if (!warnings.includes(message) && warnings.length < 256) warnings.push(message); };
   const constants = new PreviewScriptConstants(engine, warn);
   const primaryLines = linesOf(primary.text);
-  const primaryLabels = new Set(labelsOf(primaryLines).map(label => labelKey(label.name)));
+  const labels = labelsOf(primaryLines);
+  const primaryLabels = new Set(labels.map(label => labelKey(label.name)));
   const root: SourceUnit = { source: primary, start: 0, end: primary.text.length, lines: primaryLines, calls: new Map(), stripped: new Set() };
+  // A callback mentioned by a /@ link is a possible future click, not an
+  // instruction to load every business script it might invoke. The primary
+  // source stays intact (including line numbers); rescan when a click arrives.
+  const { entryOffset } = selection;
+  if (engine === 'GOM' && entryOffset !== undefined) {
+    const entry = [...labels].reverse().find(label => primaryLines[label.index].start <= entryOffset);
+    if (entry && labels.length > 1) {
+      const groups = new Map<string, SourceLine[]>();
+      for (let i = 0; i < labels.length; i++) {
+        const key = labelKey(labels[i].name);
+        const lines = primaryLines.slice(labels[i].index + 1, labels[i + 1]?.index);
+        groups.set(key, groups.has(key) ? groups.get(key)!.concat(lines) : lines);
+      }
+      root.deferredCalls = previewGroups(groups, entry.name, selection, false)?.deferredCalls;
+    }
+  }
   const imports: ImportUnit[] = [];
   const byName = new Map<string, ImportUnit[]>();
   const callImports = new Map<string, ImportUnit>();
@@ -189,6 +254,54 @@ export function buildPreviewScriptProgram(
     const nextIndex = labels[labelIndex + 1]?.index ?? lines.length;
     const bodyLines = lines.slice(label.index, nextIndex);
     const stripped = new Set<number>();
+    const outerDepth = lines.slice(0, label.index).reduce((balance, line) =>
+      balance + (structuralText(line) === '{' ? 1 : structuralText(line) === '}' ? -1 : 0), 0);
+    if (outerDepth !== 0) {
+      warn('跨文件入口处于标签外大括号中：' + source.fileName + ' ' + requested); return undefined;
+    }
+
+    // Some GOM QuestDiary files delimit the exported entry *and* its private
+    // handlers with a single brace pair. Bound that pair first. Only follow
+    // literal edges inside it, so an unrelated handler cannot import files or
+    // add controls to the preview. Do not grant coordinate write authority.
+    const firstBody = bodyLines.findIndex((line, i) => i > 0 && structuralText(line) !== '');
+    if (engine === 'GOM' && nextIndex < lines.length && firstBody >= 0
+      && structuralText(bodyLines[firstBody]) === '{'
+      && !bodyLines.some(line => structuralText(line) === '}')) {
+      const opening = label.index + firstBody;
+      const reject = (reason: string) => {
+        warn('跨文件多标签块' + reason + '：' + source.fileName + ' ' + requested);
+        return undefined;
+      };
+      let closing = opening + 1;
+      for (; closing < lines.length; closing++) {
+        const token = structuralText(lines[closing]);
+        if (token === '{') return reject('包含嵌套大括号');
+        if (token === '}') break;
+      }
+      const after = labels.find(item => item.index > closing)?.index ?? lines.length;
+      if (closing >= lines.length || lines.slice(closing + 1, after).some(line => structuralText(line))) {
+        return reject('缺少独立完整大括号边界');
+      }
+      stripped.add(lines[opening].start);
+      stripped.add(lines[closing].start);
+      const groups = new Map<string, SourceLine[]>();
+      const seen = new Set<string>();
+      for (let i = 0; i < labels.length; i++) {
+        const item = labels[i], key = labelKey(item.name);
+        if (item.index >= label.index && item.index < closing) {
+          if (seen.has(key) || (item !== label && primaryLabels.has(key))) return reject('标签重复／冲突 ' + item.name);
+          groups.set(key, lines.slice(item.index, Math.min(closing + 1, labels[i + 1]?.index ?? lines.length)));
+        } else if (groups.has(key)) return reject('标签重复／冲突 ' + item.name);
+        seen.add(key);
+      }
+      const plan = previewGroups(groups, label.name, selection, true);
+      if (!plan) return reject('可达标签超过 32 个');
+      const { reachable, deferredCalls } = plan;
+      const selected = [...groups].flatMap(([key, block]) => reachable.has(key) ? block : []);
+      return { source, start: lines[label.index].start, end: lines[closing].end, lines: selected, calls: new Map(),
+        stripped, originalLabel: label.name, labelLine: lines[label.index], grouped: true, deferredCalls };
+    }
 
     // Keep the original, conservative block validation, but allow an already
     // verified external entry to jump to another literal label in the same
@@ -263,12 +376,6 @@ export function buildPreviewScriptProgram(
       }
     }
     if (pendingLabels.length > 0) warn(`跨文件 GOTO 目标递归达到 32 个标签上限：${source.fileName} ${requested}`);
-    // An outer brace enclosing several labels is explicitly rejected by GOM/996PC help.
-    const outerDepth = lines.slice(0, label.index).reduce((balance, line) =>
-      balance + (structuralText(line) === '{' ? 1 : structuralText(line) === '}' ? -1 : 0), 0);
-    if (outerDepth !== 0) {
-      warn(`跨文件入口处于标签外大括号中：${source.fileName} ${requested}`); return undefined;
-    }
     return { source, start: expandedLines[0].start, end: expandedLines.at(-1)!.end, lines: expandedLines,
       calls: new Map(), stripped, originalLabel: label.name, labelLine: lines[label.index] };
   }
@@ -302,6 +409,7 @@ export function buildPreviewScriptProgram(
       mode = mode === 'ELSESAY' || mode === 'ELSEACT' ? 'ELSEACT' : 'ACT';
       const site: CallSite = { line, invocation: '', indentation: directive[1], modePrefix };
       if (modePrefix || callCount <= MAX_CALLS) unit.calls.set(line.start, site);
+      if (unit.deferredCalls?.has(line.start)) continue;
       if (callCount > MAX_CALLS) { warn('跨文件预处理达到 4096 个调用上限；后续调用保持未展开'); continue; }
       if (engine === '996PC' && directive[2].toUpperCase() === 'CALLEX') {
         warn('996PC 没有已确认的 CALLEX 合同；该调用保持未展开'); continue;
@@ -373,6 +481,18 @@ export function buildPreviewScriptProgram(
         warn(`CALL 同名入口冲突／歧义：${call[4]}；所有相关 CALL 保持未展开，不选择首个或末个文件`);
       }
       peers.push(entry); byName.set(labelKey(targetLabel), peers);
+      // A helper is also a label in the flattened program. Invalidate both
+      // owners on collision rather than letting the last parsed helper win.
+      for (const helper of labelsOf(entry.lines).slice(1)) {
+        const key = labelKey(helper.name), owners = byName.get(key) || [];
+        if (owners.length || primaryLabels.has(key)) {
+          entry.blocked = true;
+          owners.forEach(owner => { owner.blocked = true; });
+          warn('跨文件子标签冲突：' + helper.name + '；相关入口保持未展开');
+        }
+        owners.push(entry);
+        byName.set(key, owners);
+      }
       if (!isEx) callImports.set(identity, entry);
       if (!entry.blocked) scan(entry, [...ancestry, identity], depth + 1);
     }
@@ -455,5 +575,7 @@ export function buildPreviewScriptProgram(
     append('\n', entry.source, entry.start, entry.start, true);
     emit(entry);
   }
-  return { text: chunks.join(''), primary, segments, resolutions, sources, warnings };
+  const readOnlyBlocks = [...reachable].filter(unit => unit.grouped)
+    .map(unit => ({uri: unit.source.uri, start: unit.start, end: unit.end}));
+  return { text: chunks.join(''), primary, segments, resolutions, sources, warnings, readOnlyBlocks };
 }
