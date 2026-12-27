@@ -9,6 +9,11 @@ tests/**
 .github/**
 src/**
 out/script-injection/**
+# Type-only output and modules used solely by the repository's PAK inspection CLI.
+out/types.js
+out/utils/pak-structure.js
+out/utils/pak-structure-contracts.js
+out/utils/pak-structure-types.js
 media/script-injection.html
 resources/script-injection.svg
 data/script-libraries/**

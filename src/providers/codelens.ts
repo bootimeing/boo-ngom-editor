@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { findScriptLabelReferencesInText, normalizeScriptLabelKey } from '../utils/script-labels';
 import { normalizeEngineId } from '../utils/engine-registry';
+import { matchTableFile, TABLE_CONFIGS } from '../utils/table-configs';
 
 const DOC_SELECTOR: vscode.DocumentSelector = [
   { language: 'gomscript', scheme: 'file' },
@@ -11,6 +12,11 @@ export function registerCodeLensProvider(context: vscode.ExtensionContext): void
   const provider = vscode.languages.registerCodeLensProvider(DOC_SELECTOR, {
     provideCodeLenses(document) {
       const lenses: vscode.CodeLens[] = [];
+      // An inline decoration would push the first data row past the header.
+      const table = matchTableFile(document.fileName);
+      if (table) lenses.push(new vscode.CodeLens(new vscode.Range(0, 0, 0, 0), {
+        title: TABLE_CONFIGS[table], command: '',
+      }));
       const allText = document.getText();
       const referenceCounts = new Map<string, number>();
       const engine = normalizeEngineId(vscode.workspace.getConfiguration('boo', document.uri).get<string>('engine', 'GOM'));

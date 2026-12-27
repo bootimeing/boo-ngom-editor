@@ -565,6 +565,8 @@ ${tools.map(t => '<a class="t" href="command:' + t.cmd + '" title="' + t.desc + 
 <div class="shortcut-group">BOO 脚本</div>
 <div class="desc"><span class="key">Ctrl+D</span> 将选中变量转为 &lt;$STR(...)&gt;</div>
 <div class="desc"><span class="key">Ctrl+E</span> 将选中文字包裹为 {选中内容/fcolor=250}，支持多选区</div>
+<div class="desc"><span class="key">Shift+Alt+F</span> 格式化文档，对齐配置列或整理脚本缩进</div>
+<div class="desc"><span class="key">Ctrl+K</span> 再按 <span class="key">Ctrl+F</span> 格式化选定内容，按选区内的完整记录对齐</div>
 <div class="desc"><span class="key">Ctrl+Q</span> 执行当前问题的首选修复</div>
 <div class="desc"><span class="key">Ctrl+F1</span> 快速插入颜色代码（256色调色板）</div>
 <div class="desc"><span class="key">Alt+Shift+U</span> 选中文本智能大小写转换</div>

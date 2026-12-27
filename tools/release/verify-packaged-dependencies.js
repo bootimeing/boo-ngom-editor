@@ -44,6 +44,11 @@ const REQUIRED_NPC_DIALOG_RUNTIME_FILES = Object.freeze([
 const REQUIRED_NPC_DIALOG_DYNAMIC_ENTRY_FILES = Object.freeze([
   'out/utils/archive-image-worker.js',
 ]);
+const EXTENSION_DYNAMIC_ENTRY_FILES = Object.freeze([
+  ...REQUIRED_NPC_DIALOG_DYNAMIC_ENTRY_FILES,
+  'out/resource-editor/edit-worker.js',
+  'out/resource-editor/animation-worker.js',
+]);
 
 function verifyRequiredPackagedFiles(root, relativePaths, label) {
   const missing = relativePaths.filter(relative => !fs.existsSync(path.join(root, relative)));
@@ -257,12 +262,13 @@ async function main() {
   verifyRequiredPackagedFiles(packagedRoot, ['out/utils/access-database.js', 'tools/AccessBridge/access-bridge.ps1'], 'Access database');
   verifyRequiredPackagedFiles(packagedRoot, [
     'media/editor.html', 'media/anis-symbols.html', 'media/official-skill-assets.html',
+    'out/providers/formatting.js', 'out/utils/script-formatting.js',
     'out/commands/item-drop-sources.js', 'out/utils/item-drop-sources.js',
   ], 'Editor and assistant');
   const title = fs.readFileSync(path.join(packagedRoot, 'readme.md'), 'utf8').split(/\r?\n/, 1)[0];
   assert.equal(title, `# BOO 可视化编辑器 V${sourcePackage.version}`, 'Packaged README version mismatch');
   const mainModules = verifyLocalModuleClosure(
-    packagedRoot, [packagedPackage.main], REQUIRED_NPC_DIALOG_DYNAMIC_ENTRY_FILES, 'Extension'
+    packagedRoot, [packagedPackage.main], EXTENSION_DYNAMIC_ENTRY_FILES, 'Extension'
   );
   const npcDialogModuleFiles = verifyLocalModuleClosure(
     packagedRoot,
@@ -333,6 +339,12 @@ async function main() {
     'tests', 'src', 'docs', 'artifacts', 'test-artifacts', '热血传奇策划',
     'data/script-libraries', 'out/script-injection', 'media/script-injection.html',
     'resources/script-injection.svg',
+    'out/resource-editor/create-jpk.js',
+    'out/types.js',
+    'out/utils/pak-structure.js',
+    'out/utils/pak-structure-contracts.js',
+    'out/utils/pak-structure-types.js',
+    'tools/PakBridge/bin/lib/Crypto/SelfTest',
     'out/utils/db-cache.js',
     'out/providers/deepseek-view.js',
     'out/providers/deepseek-view.js.map',

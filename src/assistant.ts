@@ -79,6 +79,7 @@ import {
   loadVariablesData,
 } from './data/loader';
 import { registerFoldingProvider } from './providers/folding';
+import { registerScriptFormatting } from './providers/formatting';
 import { registerSymbolProvider } from './providers/symbol';
 import { registerCodeLensProvider } from './providers/codelens';
 import { registerFColorDecorator, registerMerchantTableDecorator } from './providers/decorator';
@@ -1696,6 +1697,7 @@ export function activateAssistant(context: vscode.ExtensionContext) {
 
   // ---- 代码折叠 ----
   registerFoldingProvider(context);
+  registerScriptFormatting(context);
 
   // ---- CodeLens ----
   registerCodeLensProvider(context);
@@ -3253,57 +3255,6 @@ progress::-webkit-progress-value{background:linear-gradient(90deg,#0ea5e9,#00d4f
         return;
       }
       getOrCreatePanel('booOfficialSkillAssets', title, html, false);
-    }),
-    vscode.commands.registerCommand('boo.formatScript', async () => {
-      const editor = vscode.window.activeTextEditor;
-      if (!editor) return;
-      const text = editor.document.getText();
-      // 格式化：规范化缩进和空行
-      const lines = text.split(/\r?\n/);
-      const result: string[] = [];
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const trimmed = line.trim();
-        const up = trimmed.toUpperCase();
-
-        // 预处理块标记
-        if (up.startsWith('#IF') || up.startsWith('#OR')) {
-          result.push(trimmed);
-          continue;
-        }
-        if (up.startsWith('#ACT') || up.startsWith('#ELSEACT') || up.startsWith('#SAY') || up.startsWith('#ELSESAY')) {
-          result.push(trimmed);
-          continue;
-        }
-        if (trimmed.startsWith('[@')) {
-          if (i > 0 && result[result.length - 1] !== '') result.push('');
-          result.push(trimmed);
-          continue;
-        }
-
-        // 标签后的内容
-        if (trimmed.startsWith('#CALL') || trimmed.startsWith('#INCLUDE')) {
-          result.push(trimmed);
-          continue;
-        }
-
-        if (trimmed.length === 0) {
-          if (result.length > 0 && result[result.length - 1] !== '') result.push('');
-          continue;
-        }
-
-        result.push(trimmed);
-      }
-
-      const formatted = result.join('\n');
-      if (formatted !== text) {
-        const fullRange = new vscode.Range(
-          editor.document.positionAt(0),
-          editor.document.positionAt(text.length)
-        );
-        await editor.edit(eb => eb.replace(fullRange, formatted));
-        vscode.window.setStatusBarMessage('BOO: 脚本已格式化', 3000);
-      }
     }),
     vscode.commands.registerCommand('boo.quickColor', () => {
       const panel = vscode.window.createWebviewPanel(

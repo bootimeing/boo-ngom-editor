@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { postToSidebar } from '../utils/sidebar-bridge';
-import { TABLE_CONFIGS, matchTableFile, parseTableColumns } from '../utils/table-configs';
+import { TABLE_CONFIGS, matchTableFile, layoutColumns } from '../utils/table-configs';
 
 // 传奇引擎标准256色调色板（CHM颜色值列表）
 	const GOM_PALETTE: string[] = [
@@ -81,12 +81,10 @@ export function registerFColorDecorator(context: vscode.ExtensionContext): void 
 }
 
 // ── merchant.txt / MonGen.txt 表格列分隔 + 表头装饰 ──
-// TABLE_CONFIGS, parseTableColumns, matchTableFile 从 ../utils/table-configs 导入
-
 export function registerMerchantTableDecorator(context: vscode.ExtensionContext): void {
   const sepDecoration = vscode.window.createTextEditorDecorationType({
     after: {
-      color: '#555555',
+      color: new vscode.ThemeColor('editorWhitespace.foreground'),
       fontStyle: 'normal',
       fontWeight: 'normal',
       margin: '0 2px 0 0',
@@ -94,45 +92,44 @@ export function registerMerchantTableDecorator(context: vscode.ExtensionContext)
     rangeBehavior: vscode.DecorationRangeBehavior.ClosedOpen,
   });
 
-  const headerDecoration = vscode.window.createTextEditorDecorationType({
-    before: {
-      color: '#ff8c00',
-      backgroundColor: '#2a2a2a',
-      border: '1px solid #555',
-      fontStyle: 'normal',
-      fontWeight: 'bold',
-      margin: '0 0 6px 0',
-      textDecoration: 'none; white-space: pre;',
-    },
-    rangeBehavior: vscode.DecorationRangeBehavior.ClosedOpen,
-  });
+  context.subscriptions.push(sepDecoration);
 
-  function update(editor: vscode.TextEditor) {
+  function update(editor: vscode.TextEditor, showHeader = false) {
     const fileKey = matchTableFile(editor.document.fileName);
     if (!fileKey) return;
     const doc = editor.document;
     const sepOpts: vscode.DecorationOptions[] = [];
+    const font = vscode.workspace.getConfiguration('editor', doc).get('fontFamily', '').split(',')[0].replace(/['"]/g, '').trim();
+    // In common Windows monospace fonts a middle dot occupies one cell,
+    // whereas Chinese typefaces such as SimHei give it two.
+    const narrowDot = /^(?:Consolas|Courier New|Lucida Console|MS Gothic|MS Mincho|monospace)$/i.test(font);
 
-    for (let i = 0; i < doc.lineCount; i++) {
-      const text = doc.lineAt(i).text;
-      if (!text.trim() || text.trim().startsWith(';')) continue;
-      const cols = parseTableColumns(text);
-      if (cols.length < 2) continue;
-      for (let j = 0; j < cols.length - 1; j++) {
-        sepOpts.push({
-          range: new vscode.Range(i, cols[j].end, i, cols[j].end),
-          renderOptions: { after: { contentText: ' │' } }
-        });
+    // A whole MonGen can have tens of thousands of separators. Decorate only
+    // visible rows and a small scroll buffer, including disjoint folded ranges.
+    let next = 0;
+    for (const visible of editor.visibleRanges) {
+      const end = Math.min(visible.end.line + 16, doc.lineCount - 1);
+      for (let i = Math.max(next, visible.start.line - 16); i <= end; i++) {
+        const cols = layoutColumns(doc.lineAt(i).text);
+        for (let j = 1; j < cols.length; j++) {
+          // Fallback CJK fonts often draw one ideograph narrower than two
+          // Latin cells. Compensate at the separator without editing the file.
+          const value = cols[j - 1].value;
+          const count = value.match(/[\u2e80-\u9fff\uf900-\ufaff\uff01-\uff60]/gu)?.length || 0;
+          const dots = narrowDot ? value.match(/·/g)?.length || 0 : 0;
+          const margin = count || dots ? `0 2px 0 calc(${2 * count + dots}ch - ${count}ic)` : '0 2px 0 0';
+          sepOpts.push({
+            range: new vscode.Range(i, cols[j].start, i, cols[j].start),
+            renderOptions: { after: { contentText: '│ ', margin } }
+          });
+        }
       }
+      next = end + 1;
     }
     editor.setDecorations(sepDecoration, sepOpts);
 
+    if (!showHeader) return;
     const hdr = TABLE_CONFIGS[fileKey];
-    editor.setDecorations(headerDecoration, [{
-      range: new vscode.Range(0, 0, 0, 0),
-      renderOptions: { before: { contentText: hdr + '\n' } }
-    }]);
-
     postToSidebar({
       type: 'showTableHeader',
       fileName: fileKey,
@@ -141,25 +138,19 @@ export function registerMerchantTableDecorator(context: vscode.ExtensionContext)
     });
   }
 
-  function isTableFile(editor: vscode.TextEditor | undefined, doc?: vscode.TextDocument): boolean {
-    if (!editor) return false;
-    return matchTableFile((doc || editor.document).fileName) !== null;
-  }
-
   context.subscriptions.push(
-    vscode.window.onDidChangeActiveTextEditor(editor => { if (editor) update(editor); })
-  );
-  context.subscriptions.push(
+    vscode.window.onDidChangeActiveTextEditor(editor => { if (editor) update(editor, true); }),
+    vscode.window.onDidChangeTextEditorVisibleRanges(event => update(event.textEditor)),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration('editor.fontFamily')) {
+        for (const editor of vscode.window.visibleTextEditors) update(editor);
+      }
+    }),
     vscode.workspace.onDidChangeTextDocument(event => {
-      const editor = vscode.window.activeTextEditor;
-      if (editor && isTableFile(editor, event.document)) update(editor);
+      for (const editor of vscode.window.visibleTextEditors) {
+        if (editor.document === event.document) update(editor);
+      }
     })
   );
-  context.subscriptions.push(
-    vscode.workspace.onDidOpenTextDocument(doc => {
-      const editor = vscode.window.activeTextEditor;
-      if (editor && isTableFile(editor, doc)) update(editor);
-    })
-  );
-  if (vscode.window.activeTextEditor) update(vscode.window.activeTextEditor);
+  for (const editor of vscode.window.visibleTextEditors) update(editor, editor === vscode.window.activeTextEditor);
 }

@@ -6,6 +6,8 @@ const { spawn, spawnSync } = require('child_process');
 
 const binDir = process.env.BOO_PAK_BRIDGE_BIN
   ? path.resolve(process.env.BOO_PAK_BRIDGE_BIN) : path.join(__dirname, 'bin');
+assert.ok(!fs.existsSync(path.join(binDir, 'lib', 'Crypto', 'SelfTest')),
+  'PAK runtime contains development-only Crypto.SelfTest files. Rebuild into a clean directory.');
 const requiredFiles = [
   'boo-pak-bridge.exe',
   'python312.dll',

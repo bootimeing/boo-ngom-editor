@@ -150,6 +150,14 @@
         .btn-hide-panel { background: transparent; color: var(--muted); font-size: 11px; padding: 3px 7px; border-color: transparent; white-space: nowrap; }
         .btn-show-panel { position: absolute; top: 12px; right: 12px; z-index: 10; display: none; font-size: 11px; }
         .btn-show-panel.visible { display: block; }
+        .canvas-arrange { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 6px; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+        .canvas-arrange button { display: flex; align-items: center; justify-content: center; gap: 5px;
+            white-space: nowrap; min-height: 30px; padding: 4px 3px; }
+        .canvas-arrange svg { width: 14px; height: 14px; fill: var(--accent); flex: none; }
+        .canvas-arrange button:hover:enabled { border-color: #6394de; background: #263852; }
+        .canvas-arrange button:disabled { opacity: .58; }
+        @media (max-width: 1000px) { .canvas-arrange svg { display: none; } }
         .props-content { padding: 14px 12px; flex: 1; min-height: 0; overflow-y: auto; }
         .prop-section { margin-bottom: 20px; }
         .prop-section-title { font-size: 11px; font-weight: 650; color: #c2cbd9; padding-bottom: 9px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
@@ -451,6 +459,16 @@
             <div class="panel-header">
                 <span>画布元素</span>
                 <button class="btn-hide-panel" id="btnHidePanel" title="隐藏元素面板" onclick="togglePropsPanel()">◀ 隐藏</button>
+            </div>
+            <div class="canvas-arrange" id="canvasArrange" role="group" aria-label="多选元素对齐与分布" hidden>
+                <button type="button" data-action="alignCanvasX" title="将可移动元素的 X 坐标对齐到最小 X">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 1h1v14H1zM4 3h11v4H4zM4 9h7v4H4z"/></svg>X轴对齐</button>
+                <button type="button" data-action="alignCanvasY" title="将可移动元素的 Y 坐标对齐到最小 Y">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 1h14v1H1zM3 4h4v11H3zM9 4h4v7H9z"/></svg>Y轴对齐</button>
+                <button type="button" data-action="distributeCanvasX" title="保留最小和最大 X，按 X 坐标等距排列">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 3h2v10H1zM7 3h2v10H7zM13 3h2v10h-2z"/></svg>X轴平均分布</button>
+                <button type="button" data-action="distributeCanvasY" title="保留最小和最大 Y，按 Y 坐标等距排列">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1h10v2H3zM3 7h10v2H3zM3 13h10v2H3z"/></svg>Y轴平均分布</button>
             </div>
             <div class="props-content" id="propsContent">
                 <div class="empty-hint" id="propsEmptyHint"><strong>尚未选中元素</strong>选择画布中的元素以编辑属性</div>
@@ -1603,7 +1621,7 @@
                 var el = elements[i];
                 // 在已选组员上按下可整体拖动。Ctrl 单击单独切换成员。
                 var active = selectCanvasMember(i, e.ctrlKey, true);
-                dragOffsets = active ? canvasSelection().filter(canMoveCanvasElement).map(function(idx) {
+                dragOffsets = active ? movableCanvasSelection().map(function(idx) {
                     return { idx: idx, offsetX: x - elements[idx].x, offsetY: y - elements[idx].y };
                 }) : [];
                 isDragging = active && canMoveCanvasElement(i);
@@ -1725,8 +1743,12 @@
             return backgroundIndex;
         }
 
-        function canMoveCanvasElement(idx) {
-            return !!elements[idx] && idx !== findDialogBgIndex() && !elements[idx].canvasTag?.raw && !elements[idx].equipSource?.dynamic;
+        function canMoveCanvasElement(idx, background = findDialogBgIndex()) {
+            return !!elements[idx] && idx !== background && !elements[idx].canvasTag?.raw && !elements[idx].equipSource?.dynamic;
+        }
+
+        function movableCanvasSelection(indices = canvasSelection(), background = findDialogBgIndex()) {
+            return indices.filter(idx => canMoveCanvasElement(idx, background));
         }
 
         // 属性面板
@@ -1753,6 +1775,50 @@
             else selectedIndices = keepGroup && group.includes(idx) ? group : [idx];
             selectedIdx = idx;
             return true;
+        }
+
+        function updateArrangeButtons(indices, background) {
+            var bar = document.getElementById('canvasArrange');
+            bar.hidden = indices.length < 2;
+            if (bar.hidden) return;
+            var count = movableCanvasSelection(indices, background).length;
+            bar.querySelectorAll('button').forEach(function(button) {
+                var required = button.dataset.action.startsWith('distribute') ? 3 : 2;
+                var disabled = count < required;
+                if (button.disabled === disabled) return;
+                button.disabled = disabled;
+                if (!button.dataset.hint) button.dataset.hint = button.title;
+                button.title = button.disabled ? '请至少选择 ' + required + ' 个可移动元素' : button.dataset.hint;
+            });
+        }
+
+        function arrangeCanvasSelection(axis, distribute) {
+            var indices = movableCanvasSelection();
+            if (indices.length < (distribute ? 3 : 2)) return;
+            // 只排序选区副本。按画布原点坐标计算，不改变图层、选中顺序和控件尺寸。
+            indices.sort((a, b) => elements[a][axis] - elements[b][axis]);
+            var last = indices.length - 1;
+            var min = elements[indices[0]][axis];
+            var span = elements[indices[last]][axis] - min;
+            var end = distribute ? last : indices.length;
+            var changed = false;
+            for (var i = 1; i < end; i++) {
+                var el = elements[indices[i]];
+                var value = distribute ? Math.round(min + span * i / last) : min;
+                if (el[axis] === value) continue;
+                el[axis] = value;
+                changed = true;
+            }
+            if (changed) commitCanvasLayout();
+        }
+
+        function commitCanvasLayout() {
+            dragOffsets = [];
+            isDragging = false;
+            updatePropsPanel();
+            redrawCanvasOnly();
+            syncCanvasToCode(true, { layoutChanged: true });
+            persistEditorState(true);
         }
 
         function foregroundSlots(background) {
@@ -1798,12 +1864,7 @@
             elements.forEach(function(el, i) { positions.set(el, i); });
             selectedIdx = positions.get(primary);
             selectedIndices = Array.from(group, function(el) { return positions.get(el); });
-            dragOffsets = [];
-            isDragging = false;
-            updatePropsPanel();
-            redrawCanvasOnly();
-            syncCanvasToCode(true, { layersChanged: true });
-            persistEditorState(true);
+            commitCanvasLayout();
 
             // 属性面板整体重建后让操作行留在视野内，键盘仍能继续调层。
             var row = document.querySelector('.element-item[data-idx="' + positions.get(clicked) + '"]');
@@ -1822,10 +1883,12 @@
         }
 
         function updatePropsPanel() {
-            var selection = new Set(canvasSelection());
+            var indices = canvasSelection();
+            var selection = new Set(indices);
             var content = document.getElementById('propsContent');
             var html = '';
             var dlgIdx = normalizeDialogBackground();
+            updateArrangeButtons(indices, dlgIdx);
 
             // 始终显示选中元素属性（如果有选中）
             if (selectedIdx >= 0) {
@@ -6421,8 +6484,8 @@
         // 画布 → 代码同步（由redraw触发，300ms防抖）
         function syncCanvasToCode(immediate, options) {
             if (!_editorStateInitialized || _restoringEditorState) return;
-            // 关闭按钮没有独立代码，调层时即使脚本未变也要同步浮动画布。
-            if (options?.layersChanged && !_applyingRemote) postFullCanvasState();
+            // 调层或批量定位时，即使脚本未变也要同步浮动画布。
+            if (options?.layoutChanged && !_applyingRemote) postFullCanvasState();
             persistEditorState();
             if (_syncLock) return;
             if (!engCfg().supportsCodeGeneration) {
@@ -6481,7 +6544,7 @@
                     if (codeOutput) codeOutput.value = newCode;
                     _syncLock = false;
 
-                    if (!options?.layersChanged && !_applyingRemote) postFullCanvasState();
+                    if (!options?.layoutChanged && !_applyingRemote) postFullCanvasState();
                 }
                 persistEditorState();
             }
@@ -7708,6 +7771,10 @@
 
         // 填充事件委托函数映射 — IIFE内普通function不在window上
         _actionFnMap = {
+            alignCanvasX: () => arrangeCanvasSelection('x', false),
+            alignCanvasY: () => arrangeCanvasSelection('y', false),
+            distributeCanvasX: () => arrangeCanvasSelection('x', true),
+            distributeCanvasY: () => arrangeCanvasSelection('y', true),
             moveCanvasLayer: moveCanvasLayer,
             requestOpenPakFiles: requestOpenPakFiles,
             requestOpenPakHistory: requestOpenPakHistory,

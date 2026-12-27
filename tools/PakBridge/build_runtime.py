@@ -66,7 +66,7 @@ build_options = {
         "unicorn.x86_const",
     ],
     "packages": ["Crypto", "unicorn"],
-    "excludes": ["tkinter", "test", "unittest"],
+    "excludes": ["tkinter", "test", "unittest", "Crypto.SelfTest"],
     "optimize": 1,
 }
 
